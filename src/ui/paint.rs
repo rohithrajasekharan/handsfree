@@ -135,6 +135,46 @@ pub struct Mark {
     pub label: String,
 }
 
+/// The bar's canvas on a screen of this size.
+pub fn canvas((w, h): (f32, f32)) -> (f32, f32) {
+    (WIDTH.min(w - 24.0), HEIGHT.min(h - 48.0))
+}
+
+/// How many lines of a question there's room for.
+fn question_lines(height: f32) -> usize {
+    ((height - ROW - 14.0) / (SIZE * 1.45).round()).max(1.0) as usize
+}
+
+/// How wide text is, in letters.
+pub fn cells(text: &str) -> usize {
+    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
+
+/// Whether all of a question can be read on a canvas of this size. Nobody should
+/// agree to half of one, so when it's close the answer is no.
+pub fn fits(question: &str, (w, h): (f32, f32)) -> bool {
+    // Wider than a monospaced letter is, and twice that for anything unusual.
+    let across = ((w - 2.0 * PAD) / 10.0) as usize;
+    let lines: usize = question
+        .split('\n')
+        .map(|line| {
+            let (mut lines, mut used) = (1, 0);
+            for word in line.split_inclusive(' ') {
+                let mut wide = cells(word);
+                if used + wide > across {
+                    // Too long for a line of its own as well: it's broken anywhere.
+                    lines += 1 + wide / across;
+                    wide %= across;
+                    used = 0;
+                }
+                used += wide;
+            }
+            lines
+        })
+        .sum();
+    lines <= question_lines(h)
+}
+
 pub struct Painter {
     /// Logical size of the bar's canvas; smaller screens get a smaller one.
     pub size: (f32, f32),
@@ -203,10 +243,11 @@ impl Painter {
             _ => vec![],
         };
         let small = (SMALL * 1.45).round();
+        let lines = if view.phase == Phase::Confirm { question_lines(self.size.1) } else { 12 };
         let reply_height = if view.reply.is_empty() || view.panel.is_some() {
             0.0
         } else {
-            self.text(None, scale, &font, &view.reply, inner, Style { size: SIZE, color: theme.foreground, lines: 12 }).1
+            self.text(None, scale, &font, &view.reply, inner, Style { size: SIZE, color: theme.foreground, lines }).1
         };
         let rows = view.panel.as_deref().map(|p| filter(p, &editor.text)).unwrap_or_default();
         let visible = (((self.size.1 - ROW - 20.0) / 24.0) as usize).clamp(3, 19);
@@ -271,7 +312,7 @@ impl Painter {
             y += small + 3.0;
         }
         if reply_height > 0.0 {
-            self.text(Some((&mut pix, PAD, y)), scale, &font, &view.reply, inner, Style { size: SIZE, color: theme.foreground, lines: 12 });
+            self.text(Some((&mut pix, PAD, y)), scale, &font, &view.reply, inner, Style { size: SIZE, color: theme.foreground, lines });
         }
         if view.panel.is_some() {
             self.panel(&mut pix, &rows, editor.scroll, visible, theme, body_y + 10.0, scale);
@@ -536,6 +577,35 @@ fn rounded(a: Area, r: f32) -> Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_is_shown_whole_or_not_at_all() {
+        let mut painter = Painter::new();
+        let small = canvas((800.0, 420.0));
+        let texts = [
+            "Run `make`".to_string(),
+            "word ".repeat(200),
+            "x".repeat(1400),
+            // Words that leave almost half of every line empty.
+            format!("{} ", "y".repeat(37)).repeat(22),
+            "WWWW MMMM ".repeat(110),
+            "漢字".repeat(300),
+            "a\n".repeat(20),
+            "/usr/share/some-folder/file.txt --flag=value ".repeat(22),
+        ];
+        let mut shown = 0;
+        for (text, size) in texts.iter().flat_map(|t| [(t, canvas((1536.0, 864.0))), (t, small)]) {
+            // Drawn with no limit, it has to stay within what the bar draws.
+            let height = painter.text(None, 1.0, "monospace", text, size.0 - 2.0 * PAD, Style { size: SIZE, color: [0; 3], lines: 500 }).1;
+            let lines = (height / (SIZE * 1.45).round()) as usize;
+            if fits(text, size) {
+                shown += 1;
+                assert!(lines <= question_lines(size.1), "{lines} lines: {}", &text[..12.min(text.len())]);
+            }
+        }
+        assert!(shown > 8, "{shown}");
+        assert!(!fits(&"x".repeat(1800), canvas((1536.0, 864.0))) && !fits(&"a\n".repeat(30), canvas((1536.0, 864.0))));
+    }
 
     #[test]
     fn labels_keep_off_the_neighbours() {

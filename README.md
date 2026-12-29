@@ -251,7 +251,15 @@ its own earlier tools, not times that could be compared with these.
 ## Safety and privacy
 
 - It asks before sending, posting, buying or deleting. These rules are in the
-  program, not only in the model's instructions.
+  program, not only in the model's instructions. It waits for as long as you take:
+  nothing goes ahead without your yes.
+- A yes is for the one action you were shown: that command, or that button, key or
+  text in that window. It's looked up again right before it's done, and if anything
+  about it changed, you're asked again. The model can add a few words, which are marked
+  as its own and approve nothing. If a question is too long to show in full, the action
+  isn't done.
+- It goes by the English name an app gives a button. Where there's none, or a harmless
+  one, it's up to the model to ask.
 - Commands that only look, such as `ls`, `cat` and `git status`, run at once.
   Any other command, in a shell or typed into a terminal, is shown in full and
   waits for your answer: Enter or Escape, or say "yes" or "no". Only what you say
@@ -309,7 +317,6 @@ position = "bottom"        # or "top"
 cursor = "fast"            # "instant", or "slow" to follow along
 
 [safety]
-confirm_seconds = 0        # 0 waits for you; otherwise goes ahead after this long
 yield_to_mouse = true
 
 [voice]

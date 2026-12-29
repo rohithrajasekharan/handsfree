@@ -86,6 +86,19 @@ impl Node {
         (self.rect.0 as f64 + self.rect.2 as f64 / 2.0, self.rect.1 as f64 + self.rect.3 as f64 / 2.0)
     }
 
+    pub fn is_editable(&self) -> bool {
+        self.has(state::EDITABLE)
+    }
+
+    pub fn is_selected(&self) -> bool {
+        self.has(state::SELECTED)
+    }
+
+    pub fn covers(&self, (x, y): (f64, f64)) -> bool {
+        let (left, top, w, h) = self.rect;
+        x >= left as f64 && y >= top as f64 && x < (left + w) as f64 && y < (top + h) as f64
+    }
+
     pub fn is_password(&self) -> bool {
         self.role == PASSWORD
     }
@@ -209,11 +222,7 @@ impl A11y {
             let (x, y, w, h) = shrink((x, y, w, h), scale);
             // Offscreen rows and collapsed panels report sizes too.
             let inside = w > 1 && h > 1 && x + w / 2 >= 0 && y + h / 2 >= 0 && x + w / 2 <= ww && y + h / 2 <= wh;
-            let mut name: String = name.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-            // Chromium keeps a running memory count in every tab's name.
-            if let Some(at) = name.find(" - Memory usage - ") {
-                name.truncate(at);
-            }
+            let name = tidy(&name.unwrap_or_default());
             let editable = states & (1 << state::EDITABLE) != 0;
             if !inside || (name.is_empty() && !editable && matches!(kind, "cell" | "text" | "heading" | "listitem")) {
                 continue;
@@ -222,7 +231,6 @@ impl A11y {
             if kind == "text" && !editable {
                 continue;
             }
-            let name = if name.chars().count() > 80 { name.chars().take(79).chain(['…']).collect() } else { name };
             nodes.push(Node { id: self.id(r), role, kind, name, rect: (wx + x, wy + y, w, h), states, scale });
         }
         crate::trace!("{} usable, {:?} with details", nodes.len(), started.elapsed());
@@ -233,19 +241,35 @@ impl A11y {
     }
 
     /// Where a control is right now; fails if it no longer exists or shows.
-    pub async fn locate(&self, node: &Node, window: &Window) -> Result<(i32, i32, i32, i32)> {
-        let r: Ref = {
-            let ids = self.ids.lock().unwrap();
-            let (key, _) = ids.iter().find(|(_, n)| node.id[1..].parse() == Ok(**n)).context("unknown control")?;
-            (key.0.clone(), key.1.as_str().try_into()?)
-        };
+    /// Its name is read again too, since a button can turn into another one.
+    pub async fn locate(&self, node: &Node, window: &Window) -> Result<Node> {
+        let r = self.reference(node)?;
         let bus = self.bus().await?;
-        let (states, rect) = tokio::join!(states(bus, &r), extents(bus, &r));
-        if states? & (1 << state::SHOWING) == 0 {
+        let (states, rect, name) = tokio::join!(states(bus, &r), extents(bus, &r), property(bus, &r, "Name"));
+        let states = states?;
+        if states & (1 << state::SHOWING) == 0 {
             anyhow::bail!("it isn't showing");
         }
+        let name = match name {
+            Ok(name) => tidy(&name),
+            Err(_) if node.name.is_empty() => String::new(),
+            Err(e) => return Err(e),
+        };
         let (x, y, w, h) = shrink(rect?, node.scale);
-        Ok((window.at.0 + x, window.at.1 + y, w, h))
+        Ok(Node { name, states, rect: (window.at.0 + x, window.at.1 + y, w, h), ..node.clone() })
+    }
+
+    /// What's written in a field right now, all of it.
+    pub async fn written(&self, node: &Node) -> Result<String> {
+        let r = self.reference(node)?;
+        let bus = self.bus().await?;
+        tokio::time::timeout(PATIENCE, text(bus, r, 0)).await.context("the app was too slow to say what's written")?
+    }
+
+    fn reference(&self, node: &Node) -> Result<Ref> {
+        let ids = self.ids.lock().unwrap();
+        let (key, _) = ids.iter().find(|(_, n)| node.id[1..].parse() == Ok(**n)).context("unknown control")?;
+        Ok((key.0.clone(), key.1.as_str().try_into()?))
     }
 
     fn id(&self, r: &Ref) -> String {
@@ -312,6 +336,47 @@ async fn children(bus: &Connection, r: &Ref) -> Result<Vec<Ref>> {
     call(bus, r, "org.a11y.atspi.Accessible", "GetChildren", &()).await
 }
 
+/// The text of a control. Web pages put a mark where a paragraph or an emoji
+/// goes and keep what's in it in a child.
+async fn text(bus: &Connection, r: Ref, depth: u32) -> Result<String> {
+    const CHILD: char = '\u{fffc}';
+    /// Paragraph and section, which start on a line of their own.
+    const BLOCKS: [u32; 2] = [73, 85];
+    let own: String = call(bus, &r, "org.a11y.atspi.Text", "GetText", &(0i32, -1i32)).await?;
+    if !own.contains(CHILD) {
+        return Ok(own);
+    }
+    anyhow::ensure!(depth < 6, "its text goes too deep");
+    let inner = children(bus, &r).await?;
+    let marks = own.matches(CHILD).count();
+    anyhow::ensure!(marks == inner.len() && marks <= 200, "its parts don't add up");
+    let parts = join_all(inner.into_iter().map(|c| async move {
+        let (block, words) = tokio::join!(role(bus, &c), Box::pin(text(bus, c.clone(), depth + 1)));
+        // A picture has no text of its own, but usually a name.
+        let words = match words {
+            Ok(words) => words,
+            Err(_) => property(bus, &c, "Name").await?,
+        };
+        anyhow::Ok((BLOCKS.contains(&block?), words))
+    }))
+    .await;
+    let mut parts = parts.into_iter();
+    let mut out = String::new();
+    for c in own.chars() {
+        match c {
+            CHILD => {
+                let (block, words) = parts.next().context("a part is missing")??;
+                if block && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&words);
+            }
+            c => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
 async fn role(bus: &Connection, r: &Ref) -> Result<u32> {
     call(bus, r, "org.a11y.atspi.Accessible", "GetRole", &()).await
 }
@@ -340,6 +405,16 @@ fn oversize((x, y, w, h): (i32, i32, i32, i32), (ww, wh): (i32, i32), monitor: f
     let spills = x + w > ww + 3 || y + h > wh + 3;
     let fits = (x + w) as f64 / monitor <= ww as f64 + 3.0 && (y + h) as f64 / monitor <= wh as f64 + 3.0;
     if monitor > 1.0 && spills && fits { monitor } else { 1.0 }
+}
+
+/// A control's name on one line, and not a whole article.
+fn tidy(name: &str) -> String {
+    let mut name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Chromium keeps a running memory count in every tab's name.
+    if let Some(at) = name.find(" - Memory usage - ") {
+        name.truncate(at);
+    }
+    if name.chars().count() > 80 { name.chars().take(79).chain(['…']).collect() } else { name }
 }
 
 fn shrink((x, y, w, h): (i32, i32, i32, i32), by: f64) -> (i32, i32, i32, i32) {

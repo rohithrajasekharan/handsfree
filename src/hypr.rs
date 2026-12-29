@@ -105,6 +105,13 @@ pub fn active_window() -> Option<Window> {
     json("activewindow").ok()
 }
 
+/// The window a click there would go to.
+pub fn window_at((x, y): (f64, f64)) -> Option<Window> {
+    let shown: Vec<i64> = monitors().ok()?.iter().flat_map(|m| [m.active_workspace.id, m.special_workspace.id]).filter(|id| *id != 0).collect();
+    let inside = |at: i32, size: i32, p: f64| p >= at as f64 && p < (at + size) as f64;
+    windows().ok()?.into_iter().find(|w| shown.contains(&w.workspace.id) && inside(w.at.0, w.size.0, x) && inside(w.at.1, w.size.1, y))
+}
+
 pub fn monitors() -> Result<Vec<Monitor>> {
     json("monitors")
 }

@@ -2,7 +2,7 @@
 
 use crate::omarchy::config::config_home;
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -83,9 +83,10 @@ pub enum Cursor {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Safety {
-    /// 0 waits for your answer. Otherwise the action goes ahead after this
-    /// many seconds unless you say no. Shell commands always wait.
-    pub confirm_seconds: u32,
+    /// Before 0.6.5, how long until a risky action went ahead without an answer.
+    /// Now nothing does, but a file that still says this is fine.
+    #[serde(rename = "confirm_seconds", skip_serializing)]
+    _confirm_seconds: IgnoredAny,
     /// Let go when you move the mouse.
     pub yield_to_mouse: bool,
 }
@@ -126,7 +127,7 @@ impl Default for Ui {
 
 impl Default for Safety {
     fn default() -> Self {
-        Self { confirm_seconds: 0, yield_to_mouse: true }
+        Self { _confirm_seconds: IgnoredAny, yield_to_mouse: true }
     }
 }
 
@@ -181,5 +182,8 @@ mod tests {
         assert_eq!(toml::from_str::<Settings>("[model]\neffort = \"high\"").unwrap().model.name, "claude-opus-5-6");
         assert!(toml::from_str::<Settings>("[model]\nefort = \"high\"").is_err());
         assert!(s.is_private("com.bitwarden.desktop"));
+        // Files from before nothing went ahead on a timer still load, and forget about it.
+        let old: Settings = toml::from_str("[safety]\nconfirm_seconds = 3\nyield_to_mouse = false").unwrap();
+        assert!(!old.safety.yield_to_mouse && !toml::to_string_pretty(&old).unwrap().contains("confirm_seconds"));
     }
 }

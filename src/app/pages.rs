@@ -553,22 +553,10 @@ impl App {
 
     fn safety(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Safety");
-        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, or runs a command that may change something. Press Enter or Escape, or say yes or no. Commands that only look, like ls, run at once. It never types passwords.");
+        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, or runs a command that may change something. Press Enter or Escape, or say yes or no. It waits until you do, and a yes is only for the one action it shows. Commands that only look, like ls, run at once. It never types passwords.");
         let mut changed = false;
 
-        w::group(ui, look, "Asking first");
-        w::row(ui, look, "If you don't answer", "Keep waiting, or go ahead after a few seconds. Commands always wait for you.", |ui| {
-            let mut options = vec![(0, "Wait"), (3, "3 s"), (10, "10 s")];
-            let mine = format!("{} s", self.settings.safety.confirm_seconds);
-            if !options.iter().any(|o| o.0 == self.settings.safety.confirm_seconds) {
-                options.push((self.settings.safety.confirm_seconds, &mine));
-            }
-            let mut value = self.settings.safety.confirm_seconds;
-            if w::choice(ui, look, "If you don't answer", &mut value, &options) {
-                self.settings.safety.confirm_seconds = value;
-                changed = true;
-            }
-        });
+        w::group(ui, look, "While it works");
         w::row(ui, look, "Let go when I move the mouse", "It pauses, and you carry on from where it was.", |ui| {
             changed |= w::switch(ui, look, "Let go when I move the mouse", &mut self.settings.safety.yield_to_mouse);
         });

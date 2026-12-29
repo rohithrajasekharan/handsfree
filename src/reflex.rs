@@ -272,7 +272,7 @@ impl Reflex {
         match (plan.steps.as_slice(), plan.rest) {
             ([Do::App(_) | Do::Browser(_)], None) => true,
             ([Do::Url(u) | Do::Tab(u)], None) => !u.contains('?') && !means.contains("://"),
-            ([Do::Shortcut(s)], None) => guard::shortcut(&s.0.description).is_none(),
+            ([Do::Shortcut(s)], None) => !guard::risky_shortcut(&s.0.description),
             _ => false,
         }
     }
@@ -324,7 +324,7 @@ impl Reflex {
             add(&open, &open);
             add(&format!("go to {name}"), &open);
         }
-        for bind in self.desktop.binds.iter().filter(|b| b.runnable() && guard::shortcut(&b.description).is_none()) {
+        for bind in self.desktop.binds.iter().filter(|b| b.runnable() && !guard::risky_shortcut(&b.description)) {
             let name = bind.description.to_lowercase();
             // Locking or switching something off by mistake is a nuisance.
             if !["lock", "off", "sleep", "suspend", "all", "log"].iter().any(|w| name.split(' ').any(|n| n == *w)) {

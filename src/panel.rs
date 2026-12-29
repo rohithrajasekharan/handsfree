@@ -32,10 +32,6 @@ pub fn build(desktop: &Desktop, settings: &Settings) -> Panel {
         Ok((_, how)) => how,
         Err(e) => e.to_string(),
     };
-    let confirm = match settings.safety.confirm_seconds {
-        0 => "waits for your answer".to_string(),
-        n => format!("goes ahead after {n}s unless you say no"),
-    };
     sections.push((
         "handsfree".into(),
         vec![
@@ -43,7 +39,7 @@ pub fn build(desktop: &Desktop, settings: &Settings) -> Panel {
             row("Model", format!("{}, {} effort", settings.model.name, settings.model.effort), ""),
             row("Through", model, ""),
             row("Voice", if crate::voice::installed() { "ready, runs on this machine" } else { "off, `handsfree setup --voice` adds it" }, ""),
-            row("Risky actions", confirm, ""),
+            row("Risky actions", "wait for your answer", ""),
             row("Never looks at", settings.privacy.never_look_at.join(", "), ""),
             row("Settings file", tilde(&settings::path().to_string_lossy()), ""),
         ],

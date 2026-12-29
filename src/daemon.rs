@@ -501,7 +501,7 @@ impl Daemon {
                 if self.early.is_none()
                     && self.begun.is_none()
                     && let Some((step, _)) = self.agent.reflex().early(&text)
-                    && !matches!(&step, Do::Shortcut(s) if guard::shortcut(&s.0.description).is_some())
+                    && !matches!(&step, Do::Shortcut(s) if guard::risky_shortcut(&s.0.description))
                 {
                     crate::trace!("starting early: {}", step.label());
                     let (agent, doing) = (self.agent.clone(), step.clone());

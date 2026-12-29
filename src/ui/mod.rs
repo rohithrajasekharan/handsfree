@@ -13,7 +13,7 @@ use calloop::{
     EventLoop, LoopHandle,
     channel::{self, Sender},
 };
-use paint::{Area, Editor, HEIGHT, Hit, Mark, Painter, Phase, Shape, View, WIDTH};
+use paint::{Area, Editor, Hit, Mark, Painter, Phase, Shape, View};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_dispatch2, delegate_registry,
@@ -243,7 +243,7 @@ impl Ui {
                 if self.bar.is_none() {
                     if let Some(m) = &self.monitor {
                         let (w, h) = m.logical();
-                        self.painter.size = (WIDTH.min(w as f32 - 24.0), HEIGHT.min(h as f32 - 48.0));
+                        self.painter.size = paint::canvas((w as f32, h as f32));
                     }
                     self.editor = Editor::default();
                     self.bar = self.surface(false);
