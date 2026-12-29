@@ -54,6 +54,7 @@ mod state {
     pub const EDITABLE: u32 = 7;
     pub const EXPANDED: u32 = 10;
     pub const FOCUSED: u32 = 12;
+    pub const MULTI_LINE: u32 = 17;
     pub const SELECTED: u32 = 23;
     pub const SENSITIVE: u32 = 24;
     pub const SHOWING: u32 = 25;
@@ -73,6 +74,8 @@ pub struct Node {
     /// Layout coordinates: x, y, width, height.
     pub rect: (i32, i32, i32, i32),
     states: u64,
+    /// For a link, whether it has an address to go to. One without is a button by another name.
+    pub leads: bool,
     /// What the app's own numbers have to be divided by.
     scale: f64,
 }
@@ -88,6 +91,10 @@ impl Node {
 
     pub fn is_editable(&self) -> bool {
         self.has(state::EDITABLE)
+    }
+
+    pub fn has_lines(&self) -> bool {
+        self.has(state::MULTI_LINE)
     }
 
     pub fn is_selected(&self) -> bool {
@@ -197,8 +204,8 @@ impl A11y {
         if monitor != 1.0 {
             whole = extents(bus, &frame).await.map_or(1.0, |f| oversize((0, 0, f.2, f.3), window.size, monitor));
             let wanted = roles();
-            for page in find(bus, &frame, &[WEB_PAGE]).await.unwrap_or_default() {
-                let (rect, inside) = tokio::join!(extents(bus, &page), find(bus, &page, &wanted));
+            for page in find(bus, &frame, &[WEB_PAGE], SEEN).await.unwrap_or_default() {
+                let (rect, inside) = tokio::join!(extents(bus, &page), find(bus, &page, &wanted, SEEN));
                 if let (Ok(rect), Ok(inside)) = (rect, inside) {
                     let scale = oversize(rect, window.size, monitor);
                     pages.extend(inside.into_iter().map(|r| (r.1.to_string(), scale)));
@@ -231,7 +238,7 @@ impl A11y {
             if kind == "text" && !editable {
                 continue;
             }
-            nodes.push(Node { id: self.id(r), role, kind, name, rect: (wx + x, wy + y, w, h), states, scale });
+            nodes.push(Node { id: self.id(r), role, kind, name, rect: (wx + x, wy + y, w, h), states, leads: false, scale });
         }
         crate::trace!("{} usable, {:?} with details", nodes.len(), started.elapsed());
         // Reading order, treating things within half a line as the same row.
@@ -257,6 +264,46 @@ impl A11y {
         };
         let (x, y, w, h) = shrink(rect?, node.scale);
         Ok(Node { name, states, rect: (window.at.0 + x, window.at.1 + y, w, h), ..node.clone() })
+    }
+
+    /// Whether a link has somewhere to go. If the app doesn't say, it hasn't.
+    pub async fn leads(&self, link: &Node) -> bool {
+        let look = async { leads(self.bus().await.ok()?, &self.reference(link).ok()?, link.kind).await.then_some(()) };
+        tokio::time::timeout(PATIENCE, look).await.is_ok_and(|found| found.is_some())
+    }
+
+    /// The control that has the keyboard, even one that's too small or too far
+    /// off to be listed: some editors type into a field nobody sees.
+    pub async fn focused(&self, window: &Window) -> Result<Option<Node>> {
+        let look = async {
+            let bus = self.bus().await?;
+            let app = self.app_for(bus, window.pid).await?;
+            let frame = self.frame(bus, &app, &window.title).await?;
+            let Ok(mut found) = find(bus, &frame, &roles(), &[state::FOCUSED]).await else {
+                // Not every toolkit can search its own tree.
+                return Ok(self.read(window).await?.into_iter().find(Node::is_focused));
+            };
+            if found.len() > 1 {
+                // A page keeps its own while the browser's address bar has the keyboard.
+                let pages = find(bus, &frame, &[WEB_PAGE], SEEN).await?;
+                let inside = join_all(pages.iter().map(|page| async move { find(bus, page, &roles(), &[state::FOCUSED]).await })).await;
+                let inside: Vec<Ref> = inside.into_iter().collect::<Result<Vec<_>>>()?.concat();
+                if found.iter().any(|r| !inside.contains(r)) {
+                    found.retain(|r| !inside.contains(r));
+                }
+            }
+            let roles = join_all(found.iter().map(|r| role(bus, r))).await;
+            // A field in a group that has the focus comes after the group. Should more than
+            // one claim to have it, a password is what matters.
+            let secret = roles.iter().position(|r| r.as_ref().is_ok_and(|r| *r == PASSWORD));
+            let Some(i) = secret.or(found.len().checked_sub(1)) else { return Ok(None) };
+            let (r, role) = (&found[i], *roles[i].as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?);
+            let kind = ROLES.iter().find(|(n, _)| *n == role).context("an unknown kind of control")?.1;
+            let (states, rect, name, leads) = tokio::join!(states(bus, r), extents(bus, r), property(bus, r, "Name"), leads(bus, r, kind));
+            let (x, y, w, h) = rect.unwrap_or_default();
+            anyhow::Ok(Some(Node { id: self.id(r), role, kind, name: tidy(&name.unwrap_or_default()), rect: (window.at.0 + x, window.at.1 + y, w, h), states: states?, leads, scale: 1.0 }))
+        };
+        tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say what has the keyboard")?
     }
 
     /// What's written in a field right now, all of it.
@@ -392,6 +439,15 @@ async fn extents(bus: &Connection, r: &Ref) -> Result<(i32, i32, i32, i32)> {
     Ok(rect.0)
 }
 
+/// Whether a link has somewhere to go, not just something it does.
+async fn leads(bus: &Connection, r: &Ref, kind: &str) -> bool {
+    kind == "link" && call::<_, String>(bus, r, "org.a11y.atspi.Hyperlink", "GetURI", &(0i32,)).await.is_ok_and(|to| is_place(&to))
+}
+
+fn is_place(address: &str) -> bool {
+    ["https://", "http://", "file:///"].iter().any(|s| address.starts_with(s)) && !address.ends_with('#')
+}
+
 async fn property(bus: &Connection, r: &Ref, name: &str) -> Result<String> {
     let reply = bus
         .call_method(Some(r.0.as_str()), &r.1, Some("org.freedesktop.DBus.Properties"), "Get", &("org.a11y.atspi.Accessible", name))
@@ -427,22 +483,24 @@ fn roles() -> Vec<u32> {
 }
 
 async fn matches(bus: &Connection, frame: &Ref) -> Result<Vec<Ref>> {
-    let found = find(bus, frame, &roles()).await?;
+    let found = find(bus, frame, &roles(), SEEN).await?;
     if found.is_empty() {
         anyhow::bail!("nothing matched");
     }
     Ok(found)
 }
 
-/// Have the app find its own visible controls: one call for the whole tree.
-async fn find(bus: &Connection, under: &Ref, wanted: &[u32]) -> Result<Vec<Ref>> {
+const SEEN: &[u32] = &[state::SHOWING, state::VISIBLE];
+
+/// Have the app find its own controls: one call for the whole tree.
+async fn find(bus: &Connection, under: &Ref, wanted: &[u32], having: &[u32]) -> Result<Vec<Ref>> {
     const ALL: i32 = 1;
     const ANY: i32 = 2;
     let mut roles = [0i32; 5];
     for role in wanted {
         roles[*role as usize / 32] |= 1 << (role % 32);
     }
-    let states = [(1i32 << state::SHOWING) | (1 << state::VISIBLE), 0];
+    let states = [having.iter().fold(0i32, |all, s| all | 1 << s), 0];
     let rule = (&states[..], ALL, HashMap::<&str, &str>::new(), ALL, &roles[..], ANY, Vec::<&str>::new(), ALL, false);
     const CANONICAL: u32 = 1;
     call(bus, under, "org.a11y.atspi.Collection", "GetMatches", &(rule, CANONICAL, LIMIT as i32, true)).await
@@ -478,6 +536,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_link_without_an_address_leads_nowhere() {
+        assert!(is_place("https://example.com/a#part") && is_place("http://example.com/"));
+        assert!(!is_place("") && !is_place("https://example.com/#") && !is_place("javascript:void(0)"));
+    }
+
+    #[test]
     fn finds_the_box_to_search_with() {
         let node = |id: &str, role, name: &str, editable: bool| Node {
             id: id.into(),
@@ -486,6 +550,7 @@ mod tests {
             name: name.into(),
             rect: (0, 0, 10, 10),
             states: (editable as u64) << state::EDITABLE,
+            leads: false,
             scale: 1.0,
         };
         let found = |nodes: &[Node]| search_box(nodes).map(|n| n.id.clone());

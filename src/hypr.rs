@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
+    collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
@@ -45,6 +46,13 @@ pub struct Window {
     pub mapped: bool,
     #[serde(default)]
     pub hidden: bool,
+}
+
+impl Window {
+    /// Addresses are used again once a window has closed, so they aren't enough to remember one by.
+    pub fn id(&self) -> String {
+        format!("{} {}", self.address, self.pid)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -92,6 +100,11 @@ fn json<T: DeserializeOwned>(what: &str) -> Result<T> {
 
 pub fn binds() -> Result<Vec<LiveBind>> {
     json("binds")
+}
+
+/// Every window there is, shown or not.
+pub fn window_ids() -> Result<HashSet<String>> {
+    Ok(json::<Vec<Window>>("clients")?.iter().map(Window::id).collect())
 }
 
 pub fn windows() -> Result<Vec<Window>> {

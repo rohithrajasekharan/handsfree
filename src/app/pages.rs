@@ -553,7 +553,7 @@ impl App {
 
     fn safety(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Safety");
-        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, or runs a command that may change something. Press Enter or Escape, or say yes or no. It waits until you do, and a yes is only for the one action it shows. Commands that only look, like ls, run at once. It never types passwords.");
+        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, runs a command that may change something, or presses something it can't tell the effect of. Press Enter or Escape, or say yes or no. It waits until you do, and a yes is only for the one action it shows. Commands that only look, like ls, run at once. It never types passwords.");
         let mut changed = false;
 
         w::group(ui, look, "While it works");

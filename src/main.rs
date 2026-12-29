@@ -20,6 +20,7 @@ mod omarchy;
 mod open;
 mod panel;
 mod plugin;
+mod prompt;
 mod providers;
 mod readonly;
 mod reflex;

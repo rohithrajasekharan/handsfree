@@ -1,6 +1,10 @@
 //! Decides, outside the model, which actions need the user's say-so. The model
 //! reads whatever is on screen, so nothing it says can switch this off.
 //!
+//! Looking and moving around needs no asking. What is known to change something
+//! does, and so does whatever can't be told: a control without a name, a button
+//! with an unfamiliar one, a key in an app that doesn't say what has the keyboard.
+//!
 //! A yes is for one [`Action`]: the operation, what it lands on and what goes with
 //! it. It's compared again right before acting, and used once.
 
@@ -9,7 +13,8 @@ use crate::{
     dsl::Cmd,
     hands::Button,
     hypr::Window,
-    omarchy::config::Bind,
+    omarchy::{apps, config::{self, Bind}},
+    prompt::Holds,
     readonly::is_read_only,
 };
 use regex::Regex;
@@ -29,15 +34,17 @@ pub struct Action {
     typed: String,
     /// Whether that is all there can be where it was typed.
     sure: bool,
-    /// What the shortcut is and does.
-    shortcut: Option<(String, String)>,
+    /// What the shortcut is and does, and whether that's clear.
+    shortcut: Option<(String, String, bool)>,
+    /// What has the keyboard in a terminal.
+    holds: Holds,
     /// The user named this very action, with no model in between.
     theirs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Spot {
-    Control { id: String, kind: &'static str, name: String },
+    Control { id: String, kind: &'static str, name: String, field: Field },
     /// Somewhere the app names nothing, and where its window was.
     Bare { at: (i32, i32), window: (i32, i32) },
 }
@@ -45,16 +52,46 @@ pub enum Spot {
 /// What has to be looked up in the app before it's clear what an action does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Needs {
+    /// What a terminal passes the keyboard on to.
+    Program,
     /// The control a key goes to, or what's written in it.
     Focus,
     /// What's selected.
     Selection,
 }
 
+/// Whether it's something to write in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Field {
+    No,
+    /// Enter does something with it.
+    Line,
+    /// Enter usually starts a new line.
+    Text,
+}
+
 impl From<&Node> for Spot {
     fn from(n: &Node) -> Self {
-        Spot::Control { id: n.id.clone(), kind: n.kind, name: n.name.clone() }
+        let field = match () {
+            _ if !n.is_editable() => Field::No,
+            _ if n.has_lines() => Field::Text,
+            _ => Field::Line,
+        };
+        // A link without an address does something instead, like a button.
+        let kind = if n.kind == "link" && !n.leads { "button" } else { n.kind };
+        Spot::Control { id: n.id.clone(), kind, name: n.name.clone(), field }
     }
+}
+
+/// What an action comes to, as far as can be told from outside the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Effect {
+    /// It shows something, moves around, or writes in a field without sending it.
+    Looks,
+    /// It's known for changing something that counts.
+    Acts,
+    /// It may change something. There's no telling.
+    Unclear,
 }
 
 static BUTTONS: LazyLock<Regex> = LazyLock::new(|| {
@@ -66,6 +103,16 @@ static BUTTONS: LazyLock<Regex> = LazyLock::new(|| {
 static CHAT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)whatsapp|signal|telegram|discord|slack|messenger|messages|gmail|\bmail\b|\binbox\b|outlook|thunderbird|\bteams\b|element|matrix|mattermost|zulip|twitter|/ x$|instagram|linkedin|\bhey\b|proton").unwrap()
 });
+/// Where the microphone and the camera have buttons.
+static CALLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bmeet\b|zoom|jitsi|webex|whereby|facetime|\bcall\b").unwrap());
+static MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)mute|video|volume|screen|picture|photo").unwrap());
+/// What a link, a list item or a menu can be called that does more than show something.
+static ACTIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)^\W*(?:accept|activate|add|agree|allow|apply|approve|archive|cancel|clear|confirm|connect|decline|deny|disable|disconnect|dislike|download|enable|end|follow|join|leave|like|mark|mute|ok|okay|pause|pin|proceed|renew|restart|restore|revert|run|save|set|start|stop|switch|turn|unfollow|unlock|unmute|unpin|update|upgrade|upload|verify|vote|yes)\b",
+    )
+    .unwrap()
+});
 static TERMINAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:foot|footclient|alacritty|kitty|.*ghostty|.*wezterm|.*console|konsole|xterm|herdr.*|org\.omarchy\..*|tui.*)$").unwrap());
 static FILES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)folio|nautilus|thunar|dolphin|nemo|pcmanfm|file.?manager|^files$").unwrap());
@@ -74,6 +121,35 @@ static SHORTCUTS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static BIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin|wastebasket)\b").unwrap());
+/// Terminals and shells know these as moving around or editing the line.
+static LINE_KEYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+)?[^+]|space|backspace|delete|tab|escape|esc|(?:ctrl\+|alt\+)?(?:up|down|left|right|home|end)|ctrl\+[aeuklwrgc])$").unwrap());
+/// Keys that show another part or place, or nothing at all, whatever the app.
+static MOVES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:shift\+|ctrl\+)*(?:up|down|left|right|page_?up|page_?down|home|end|tab)|alt\+(?:left|right|(?:shift\+)?tab)|escape|esc|f1|f3|f5|f6|f11|ctrl\+(?:f|c|a|plus|minus|equal|0)|xf86audio(?:raisevolume|lowervolume|mute|play|pause|next|prev)|xf86monbrightness(?:up|down))$").unwrap()
+});
+/// The same in anything that shows web pages.
+static BROWSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:ctrl\+(?:[ltnwrgk1-9]|shift\+[tnr])|alt\+[1-9])$").unwrap());
+/// Moving around and copying within one.
+static STAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+|ctrl\+)*(?:up|down|left|right|home|end)|ctrl\+[ac])$").unwrap());
+/// Editing in a field, where it shows and can be undone.
+static EDITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+)?[^+]|space|(?:shift\+|ctrl\+)*(?:backspace|delete)|ctrl\+[vxzybiu]|ctrl\+shift\+[vz])$").unwrap());
+/// By the app, or by how a site ends its titles.
+static PLAYERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:mpv|vlc|omaview|spotify)$|omaview|youtube\.com|netflix\.com|twitch\.tv|vimeo\.com|disneyplus\.com|primevideo\.com|tv\.apple\.com|open\.spotify\.com").unwrap());
+static PLAYING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[-–—|•] )(?:YouTube|Netflix|Twitch|Vimeo|Prime Video|Apple TV)(?: - [\w ]+)?$").unwrap());
+static PLAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:space|[kjlfmct0-9]|shift\+[np]|comma|period)$").unwrap());
+/// Fields that only look something up, in some of the languages Omarchy speaks.
+static SEARCHES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:url|location)$|\b(?:search|find|filter|address bar|(?:web|enter) address|look up|suche?n?|buscar?|pesquis\w+|recherche\w*|cerca|zoek\w*|sök\w*|søg\w*|søk\w*|haku|szukaj|hledat|căutare|ara)\b|поиск|пошук|搜索|搜尋|検索|검색|खोज|தேடு|തിരയു|αναζήτηση|بحث|חיפוש").unwrap()
+});
+/// Where Enter is only a new line.
+static EDITORS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)omawrite|\bplain\b|gedit|text ?editor|\bkate\b|kwrite|mousepad|libreoffice|soffice|obsidian|typora|\bcode\b|codium|\bzed\b|sublime").unwrap()
+});
+static DOCUMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-–—] Google (?:Docs|Slides)(?: - [\w ]+)?$").unwrap());
+/// Shortcuts that put or take something where there's no telling what it does.
+static HANDLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:paste|cut|\w*recording|microphone|share|eject|disable|laptop display)\b").unwrap());
+/// Fields that look something up to do it.
+static COMMANDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:commands?|actions?)\b").unwrap());
 /// Chats and mail put the number of unread messages in front, which changes nothing.
 static UNREAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\(\d+\+?\)\s*").unwrap());
 
@@ -88,7 +164,7 @@ impl Action {
             let title = if is_terminal(&w.class) || matches!(cmd, Cmd::Shortcut(_)) { String::new() } else { UNREAD.replace(&title, "").into_owned() };
             (w.address.clone(), w.class.clone(), title)
         });
-        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, theirs: false }
+        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, holds: Holds::Unknown, theirs: false }
     }
 
     pub fn after(self, typed: &str, sure: bool) -> Self {
@@ -96,18 +172,62 @@ impl Action {
     }
 
     pub fn running(self, bind: &Bind) -> Self {
-        Self { shortcut: Some((bind.description.clone(), format!("{} {:?}", bind.chord(), bind.action))), ..self }
+        // Omarchy's own do what they're called. Of the user's, only opening something is sure to.
+        let clear = !HANDLES.is_match(&bind.description) && (!bind.custom || matches!(&bind.action, config::Action::Exec(c) if opens(c)));
+        Self { shortcut: Some((bind.description.clone(), format!("{} {:?}", bind.chord(), bind.action), clear)), ..self }
+    }
+
+    pub fn held_by(self, holds: Holds) -> Self {
+        Self { holds, ..self }
     }
 
     pub fn depends_on(&self) -> Option<Needs> {
         match &self.cmd {
-            _ if is_terminal(&self.class) => None,
+            Cmd::Key(_) | Cmd::Type(_) if is_terminal(&self.class) => Some(Needs::Program),
             Cmd::Key(key) if is_delete(key) && FILES.is_match(&self.class) => Some(Needs::Selection),
-            Cmd::Key(key) if presses(key) => Some(Needs::Focus),
+            Cmd::Key(_) | Cmd::Type(_) => Some(Needs::Focus),
             // A button in a chat sends what's written in the field that has the focus.
-            Cmd::Type(_) if self.enters() && self.is_chat() => Some(Needs::Focus),
-            Cmd::Click { .. } if self.is_chat() && self.needs_asking() => Some(Needs::Focus),
+            Cmd::Click { .. } if self.is_chat() && self.effect() == Effect::Acts => Some(Needs::Focus),
             _ => None,
+        }
+    }
+
+    /// Whether it may send off what's written somewhere.
+    pub fn sends(&self) -> bool {
+        self.enters() || matches!(self.cmd, Cmd::Click { .. })
+    }
+
+    /// Whether what has the keyboard is still to be found out. Right after a click or
+    /// a command it can take a moment to get where it's going.
+    pub fn is_settling(&self) -> bool {
+        match &self.cmd {
+            _ if self.theirs => false,
+            Cmd::Key(_) | Cmd::Type(_) if is_terminal(&self.class) => self.holds != Holds::Shell && self.effect() != Effect::Looks,
+            Cmd::Key(_) => self.on.is_empty() && self.effect() == Effect::Unclear,
+            Cmd::Type(_) => !matches!(self.on.first(), Some(Spot::Control { field: Field::Line | Field::Text, .. })),
+            _ => false,
+        }
+    }
+
+    /// The control that has the keyboard, if that was looked up.
+    pub fn focus(&self) -> Option<&str> {
+        match (&self.cmd, self.on.first()) {
+            (Cmd::Key(_) | Cmd::Type(_), Some(Spot::Control { id, .. })) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether the keyboard is sure to stay where it is after this.
+    pub fn keeps_the_keyboard(&self) -> bool {
+        let field = matches!(self.on.first(), Some(Spot::Control { field: Field::Line | Field::Text, .. }));
+        match &self.cmd {
+            Cmd::Type(_) | Cmd::Key(_) if self.enters() => false,
+            Cmd::Type(text) if is_terminal(&self.class) => !text.contains('\t'),
+            Cmd::Type(text) => field && !text.contains('\t'),
+            Cmd::Key(key) if is_terminal(&self.class) => LINE_KEYS.is_match(&tidy(key)),
+            Cmd::Key(key) => field && (EDITS.is_match(&tidy(key)) || STAYS.is_match(&tidy(key))),
+            Cmd::Click { .. } | Cmd::Drag(..) | Cmd::Open(_) | Cmd::Shortcut(_) | Cmd::Shell(_) | Cmd::Focus(_) => false,
+            _ => true,
         }
     }
 
@@ -125,40 +245,142 @@ impl Action {
         }
     }
 
+    /// Someone who names an action themselves needn't be asked what they can't tell
+    /// us, only about what counts. The model has to have them asked about both.
     pub fn needs_asking(&self) -> bool {
-        let named = |of: &Regex, s: Option<&Spot>| matches!(s, Some(Spot::Control { name, .. }) if of.is_match(name));
+        match self.effect() {
+            Effect::Looks => false,
+            Effect::Acts => true,
+            Effect::Unclear => !self.theirs,
+        }
+    }
+
+    pub fn effect(&self) -> Effect {
+        use Effect::*;
+        let focus = self.on.first();
+        let field = match focus {
+            Some(Spot::Control { field, .. }) => *field,
+            _ => Field::No,
+        };
         match &self.cmd {
-            Cmd::Shell(command) => !is_read_only(command),
-            Cmd::Click { .. } => named(&BUTTONS, self.on.first()),
-            Cmd::Drag(..) => named(&BIN, self.on.get(1)),
-            Cmd::Shortcut(name) => risky_shortcut(self.shortcut.as_ref().map_or(name, |s| &s.0)),
-            Cmd::Key(key) if is_delete(key) && FILES.is_match(&self.class) => true,
-            Cmd::Key(_) | Cmd::Type(_) if self.enters() && is_terminal(&self.class) => {
+            Cmd::Shell(command) if is_read_only(command) => Looks,
+            Cmd::Shell(_) => Acts,
+            Cmd::Shortcut(name) => match &self.shortcut {
+                Some((description, ..)) if risky_shortcut(description) => Acts,
+                None if risky_shortcut(name) => Acts,
+                Some((_, _, true)) => Looks,
+                _ => Unclear,
+            },
+            Cmd::Open(what) if starts(what) => Unclear,
+            // Keys nobody has on a keyboard, for whatever they do.
+            Cmd::Type(text) if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r')) => Unclear,
+            Cmd::Click { button, .. } => self.pressing(focus, *button),
+            Cmd::Drag(..) => match self.on.get(1) {
+                Some(Spot::Control { name, .. }) if BIN.is_match(name) => Acts,
+                _ => Unclear,
+            },
+            Cmd::Key(_) | Cmd::Type(_) if is_terminal(&self.class) => self.in_terminal(),
+            Cmd::Key(key) if is_delete(key) && FILES.is_match(&self.class) => Acts,
+            Cmd::Key(_) | Cmd::Type(_) if self.enters() => self.entering(focus, field),
+            // A tab moves on to who knows what.
+            Cmd::Type(text) if field != Field::No && (!text.contains('\t') || self.is_editor()) => Looks,
+            Cmd::Type(_) => Unclear,
+            Cmd::Key(key) => {
+                let key = tidy(key);
+                // Moving around in one of these picks another value.
+                let picks = matches!(focus, Some(Spot::Control { kind: "slider" | "spinner" | "dial" | "radio" | "combobox", field: Field::No, .. }));
+                match () {
+                    _ if field != Field::No && EDITS.is_match(&key) => Looks,
+                    _ if MOVES.is_match(&key) && !picks => Looks,
+                    _ if self.is_web() && BROWSES.is_match(&key) => Looks,
+                    // Space presses the button that has the focus.
+                    _ if key == "space" && (focus.is_some() || self.is_web()) => self.pressing(focus, Button::Left),
+                    _ if field == Field::No && PLAYS.is_match(&key) && self.plays() => Looks,
+                    _ => Unclear,
+                }
+            }
+            _ => Looks,
+        }
+    }
+
+    fn in_terminal(&self) -> Effect {
+        let shell = self.holds == Holds::Shell;
+        match &self.cmd {
+            _ if self.enters() => {
                 let line = self.line();
                 // One Enter, at the end: what follows an earlier one goes to whatever that started.
                 let one = line.strip_suffix('\n').filter(|l| !l.contains('\n'));
-                !(self.sure && one.is_some_and(is_read_only))
+                if shell && self.sure && one.is_some_and(is_read_only) { Effect::Looks } else { Effect::Acts }
             }
-            // Enter and Space press the button that has the focus.
-            Cmd::Key(key) if presses(key) && !self.on.is_empty() => named(&BUTTONS, self.on.first()),
-            Cmd::Key(_) | Cmd::Type(_) if self.enters() && self.is_chat() => !(self.theirs && self.line().trim().is_empty()),
-            _ => false,
+            Cmd::Type(_) if shell => Effect::Looks,
+            Cmd::Key(key) if window_key(key) || ["page_up", "page_down"].contains(&tidy(key).as_str()) || shell && LINE_KEYS.is_match(&tidy(key)) => Effect::Looks,
+            _ => Effect::Unclear,
+        }
+    }
+
+    /// What clicking a control does, or pressing it with a key.
+    fn pressing(&self, spot: Option<&Spot>, button: Button) -> Effect {
+        let Some(Spot::Control { kind, name, field, .. }) = spot else { return Effect::Unclear };
+        let does = || ACTIONS.is_match(name) && name.split_whitespace().count() <= 5;
+        match *kind {
+            // A middle click pastes there.
+            _ if *field != Field::No => if button == Button::Middle { Effect::Unclear } else { Effect::Looks },
+            _ if BUTTONS.is_match(name) => Effect::Acts,
+            _ if name.is_empty() => Effect::Unclear,
+            // Songs and films can be called anything.
+            "link" if self.plays() => Effect::Looks,
+            "link" | "heading" | "tab" | "combobox" | "menu" | "listitem" | "treeitem" | "cell" if does() => Effect::Unclear,
+            "link" => Effect::Looks,
+            _ if button == Button::Middle => Effect::Unclear,
+            // These show or pick something. What's done with it comes after.
+            "heading" | "tab" | "combobox" | "menu" | "listitem" | "treeitem" | "cell" => Effect::Looks,
+            "checkbox" | "radio" | "switch" => Effect::Unclear,
+            // Here that's someone's microphone or camera.
+            _ if (self.is_chat() || CALLS.is_match(&self.title) || CALLS.is_match(&self.class)) && MEDIA.is_match(name) => Effect::Unclear,
+            _ if only_shows(name) => Effect::Looks,
+            _ => Effect::Unclear,
+        }
+    }
+
+    /// What Enter does outside a terminal.
+    fn entering(&self, focus: Option<&Spot>, field: Field) -> Effect {
+        let name = match focus {
+            Some(Spot::Control { name, .. }) => name.as_str(),
+            _ => "",
+        };
+        let text = if let Cmd::Type(text) = &self.cmd { text } else { "\n" };
+        // What comes after an Enter goes to whatever that brought up.
+        let one = text.find(['\n', '\t']) == Some(text.len() - 1);
+        match field {
+            Field::No if focus.is_some() && matches!(self.cmd, Cmd::Key(_)) => self.pressing(focus, Button::Left),
+            Field::Line | Field::Text if one && SEARCHES.is_match(name) && !COMMANDS.is_match(name) && !self.line().to_lowercase().contains("javascript:") => Effect::Looks,
+            _ if self.is_chat() && self.theirs && self.line().trim().is_empty() => Effect::Unclear,
+            _ if self.is_chat() => Effect::Acts,
+            Field::Text if self.is_editor() && !matches!(&self.cmd, Cmd::Key(k) if tidy(k).contains('+')) => Effect::Looks,
+            _ => Effect::Unclear,
         }
     }
 
     /// What the user is asked, in full. Never shortened: whoever shows it has to
     /// show all of it, or not go ahead.
     pub fn question(&self) -> String {
-        let place = match () {
-            _ if is_terminal(&self.class) => "the terminal",
-            _ if !self.title.is_empty() => &self.title,
-            _ if !self.class.is_empty() => &self.class,
-            _ => "no window",
+        let place = match &self.holds {
+            Holds::Program(name) if is_terminal(&self.class) => format!("{name}, in the terminal"),
+            _ if is_terminal(&self.class) => "the terminal".into(),
+            _ if !self.title.is_empty() => self.title.clone(),
+            _ if !self.class.is_empty() => self.class.clone(),
+            _ if matches!(self.cmd, Cmd::Key(_) | Cmd::Type(_)) => "whatever has the keyboard".into(),
+            _ => "no window".into(),
         };
         let spot = |i: usize| match self.on.get(i) {
             Some(Spot::Control { name, .. }) if !name.is_empty() => format!("“{name}”"),
             Some(Spot::Control { kind, .. }) => format!("a {kind} without a name"),
             _ => "a spot the app has no name for".into(),
+        };
+        // Where keys go: a field by its name, if it has one.
+        let into = match self.on.first() {
+            Some(Spot::Control { name, .. }) if !name.is_empty() => format!("“{name}” in {place}"),
+            _ => place.clone(),
         };
         let line = self.line();
         let line = line.trim();
@@ -167,7 +389,7 @@ impl Action {
             (false, true) => format!("{how} in {place}, where `{line}` was typed and there may be more"),
             (false, false) => format!("{how} in {place}, where “{line}” was typed and there may be more"),
         };
-        plain(&match &self.cmd {
+        let what = match &self.cmd {
             Cmd::Shell(command) => format!("Run `{command}`"),
             Cmd::Click { button, count, .. } => {
                 let how = match (button, count) {
@@ -188,20 +410,54 @@ impl Action {
             Cmd::Drag(..) => format!("Drag {} to {} in {place}", spot(0), spot(1)),
             Cmd::Open(what) => format!("Open {what}"),
             Cmd::Shortcut(name) => self.shortcut.as_ref().map_or(name, |s| &s.0).clone(),
-            Cmd::Key(key) if presses(key) && !self.on.is_empty() => format!("Press {key} on {} in {place}", spot(0)),
-            Cmd::Key(_) | Cmd::Type(_) if self.enters() && (is_terminal(&self.class) || self.is_chat()) => match &self.cmd {
+            Cmd::Key(_) | Cmd::Type(_) if self.enters() && is_terminal(&self.class) => match &self.holds {
                 _ if line.is_empty() || !self.sure || line.contains('\t') => more("Press Enter".into()),
-                _ if is_terminal(&self.class) => format!("Run `{line}` in the terminal"),
-                _ => format!("Send “{line}” in {place}"),
+                Holds::Program(_) => format!("Enter “{line}” into {place}"),
+                _ => format!("Run `{line}` in the terminal"),
             },
             Cmd::Key(key) if is_delete(key) && FILES.is_match(&self.class) => match self.on.len() {
                 0 => format!("Delete what's selected in {place}"),
                 n => format!("Delete everything selected in {place}. In view: {}", (0..n).map(spot).collect::<Vec<_>>().join(", ")),
             },
-            Cmd::Key(key) => format!("Press {key} in {place}"),
-            Cmd::Type(text) => format!("Type “{text}” in {place}"),
+            Cmd::Key(key) if presses(key) && matches!(self.on.first(), Some(Spot::Control { field: Field::No, .. })) => format!("Press {key} on {} in {place}", spot(0)),
+            Cmd::Key(_) | Cmd::Type(_) if self.enters() => match self.is_chat() {
+                true if line.is_empty() || !self.sure || line.contains('\t') => more("Press Enter".into()),
+                true => format!("Send “{line}” in {place}"),
+                false if line.is_empty() => format!("Press Enter in {into}"),
+                false => format!("Enter “{line}” into {into}"),
+            },
+            Cmd::Key(key) => format!("Press {key} in {into}"),
+            Cmd::Type(text) => format!("Type “{text}” into {into}"),
             other => format!("{other:?}"),
+        };
+        plain(&match self.why() {
+            Some(why) => format!("{what}\n\n{why}"),
+            None => what,
         })
+    }
+
+    /// Why it's asked, when the action itself doesn't show that.
+    fn why(&self) -> Option<&'static str> {
+        let unnamed = |s: Option<&Spot>| !matches!(s, Some(Spot::Control { name, .. }) if !name.is_empty());
+        match &self.cmd {
+            _ if self.effect() != Effect::Unclear => None,
+            Cmd::Click { .. } if unnamed(self.on.first()) => Some("The app doesn't say what that does."),
+            Cmd::Key(_) | Cmd::Type(_) if self.on.is_empty() && !is_terminal(&self.class) => Some("The app doesn't say what has the keyboard, so it could do anything there."),
+            _ => None,
+        }
+    }
+
+    fn is_editor(&self) -> bool {
+        if self.is_web() { DOCUMENTS.is_match(&self.title) } else { EDITORS.is_match(&self.class) }
+    }
+
+    /// Whether it's something to watch or listen to.
+    fn plays(&self) -> bool {
+        PLAYERS.is_match(&self.class) || self.is_web() && PLAYING.is_match(&self.title)
+    }
+
+    fn is_web(&self) -> bool {
+        apps::is_browser(&self.class) || apps::is_web_page(&self.class)
     }
 
     fn enters(&self) -> bool {
@@ -221,6 +477,65 @@ impl Action {
     fn is_chat(&self) -> bool {
         CHAT.is_match(&self.class) || CHAT.is_match(&self.title)
     }
+}
+
+/// Whether a button's name promises to show something and no more. It knows a list of
+/// words and takes everything else for a change, as with commands.
+fn only_shows(name: &str) -> bool {
+    /// Whatever follows is what's shown or played.
+    const LEADS: &[&str] = &["show", "view", "see", "search", "expand", "collapse", "zoom", "preview"];
+    const WORDS: &[&str] = &[
+        "a", "ad", "ads", "all", "and", "back", "backward", "backwards", "bar", "bottom", "by", "captions", "chapter", "close", "content", "current", "day", "details", "dialog", "down", "drawer", "fast", "filter",
+        "filters", "find", "first", "forward", "forwards", "full", "fullscreen", "grid", "help", "home", "image", "in", "intro", "last", "left", "less", "list", "main", "menu", "menus", "miniplayer", "mode",
+        "month", "more", "mute", "navigation", "next", "of", "open", "options", "out", "overview", "page", "panel", "pause", "photo", "picture", "play", "popup", "prev", "previous", "recap", "refresh", "reload", "result", "results",
+        "rewind", "right", "screen", "scroll", "section", "seek", "settings", "sidebar", "skip", "slide", "slider", "song", "sort", "subtitles", "suggestions", "tab", "the", "theater", "theatre", "this", "time",
+        "to", "today", "toggle", "toolbar", "tools", "top", "track", "unmute", "up", "video", "volume", "week", "year", "your",
+    ];
+    const WHOLE: &[&str] = &["new tab", "exit full screen", "exit fullscreen", "not now", "no thanks", "no, thanks", "maybe later", "dismiss", "got it", "reject all cookies", "only necessary cookies", "necessary cookies only"];
+    // The key for it, as players put it: "Pause (k)", "Mute keyboard shortcut m".
+    static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*(?:\([^()]*\)|keyboard shortcut.*)$").unwrap());
+    static SECRETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"password|secret|token|\bkeys?\b|\bpin\b|\bcodes?\b|card").unwrap());
+    let name = name.to_lowercase();
+    let name = KEY.replace(name.trim(), "");
+    if WHOLE.contains(&name.trim_end_matches('.')) {
+        return true;
+    }
+    let mut words = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).peekable();
+    let Some(&first) = words.peek() else { return false };
+    match () {
+        // In a file dialog that hands the file over, and "close all" can lose work.
+        _ if name.trim() == "open" || risky_shortcut(&name) => false,
+        _ if first == "play" => true,
+        _ if LEADS.contains(&first) => !SECRETS.is_match(&name) && !words.any(|w| ACTIONS.is_match(w)),
+        _ => words.all(|w| WORDS.contains(&w) || w.parse::<u32>().is_ok()),
+    }
+}
+
+/// Whether a shortcut can be used to open something, without asking.
+pub fn only_opens(bind: &Bind) -> bool {
+    Action::new(&Cmd::Shortcut(bind.description.clone()), None, vec![]).running(bind).effect() == Effect::Looks
+}
+
+/// Whether opening this file runs it.
+fn starts(what: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    if !what.starts_with('/') && !what.starts_with("~/") {
+        return false;
+    }
+    let path = config::home().join(what.trim_start_matches("~/"));
+    let runs = |m: std::fs::Metadata| m.is_file() && m.permissions().mode() & 0o111 != 0;
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("desktop")) || path.metadata().is_ok_and(runs)
+}
+
+/// Whether a command starts or shows an app, and does nothing after that.
+fn opens(command: &str) -> bool {
+    static STARTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:omarchy[- ]launch[- ]|uwsm[- ]app |uwsm app |xdg-open |gtk-launch )").unwrap());
+    STARTS.is_match(command) && !command.contains([';', '|', '&', '`', '$', '>', '\n'])
+}
+
+/// A key's name in one way of writing it.
+fn tidy(key: &str) -> String {
+    key.to_lowercase().replace(' ', "").replace("control", "ctrl")
 }
 
 /// Whether it's an action a `confirm` before it can be about.
@@ -264,8 +579,17 @@ pub fn is_terminal(class: &str) -> bool {
 /// Whether a key leaves a command line as it was. Most don't: the arrows bring
 /// back old commands, Tab completes, and others paste.
 pub fn spares_the_line(key: &str) -> bool {
-    let key = key.to_ascii_lowercase().replace(' ', "").replace("control", "ctrl");
-    ["ctrl+c", "ctrl+l", "ctrl+shift+t", "ctrl+shift+n", "shift+page_up", "shift+page_down", "page_up", "page_down"].contains(&key.as_str())
+    ["ctrl+c", "ctrl+l"].contains(&tidy(key).as_str()) || window_key(key)
+}
+
+/// Whether a key gives up what's on a command line, and leaves an empty one.
+pub fn clears_the_line(key: &str) -> bool {
+    tidy(key) == "ctrl+c"
+}
+
+/// Whether a key is for the terminal's window, whatever runs in it.
+fn window_key(key: &str) -> bool {
+    ["ctrl+shift+t", "ctrl+shift+n", "shift+page_up", "shift+page_down"].contains(&tidy(key).as_str())
 }
 
 pub fn is_enter(key: &str) -> bool {
@@ -283,12 +607,21 @@ mod tests {
         Window { address: "0x1".into(), class: class.into(), title: title.into(), at: (0, 0), size: (9, 9), workspace: WorkspaceRef::default(), pid: 1, focus_order: 0, mapped: true, hidden: false }
     }
 
-    fn button(id: &str, name: &str) -> Vec<Spot> {
-        vec![Spot::Control { id: id.into(), kind: "button", name: name.into() }]
+    fn control(kind: &'static str, name: &str, field: Field) -> Vec<Spot> {
+        vec![Spot::Control { id: "e1".into(), kind, name: name.into(), field }]
     }
 
+    fn button(id: &str, name: &str) -> Vec<Spot> {
+        vec![Spot::Control { id: id.into(), kind: "button", name: name.into(), field: Field::No }]
+    }
+
+    /// With a shell waiting, if it's a terminal, and nothing known about what has the keyboard if not.
     fn act(cmd: &str, class: &str, title: &str, typed: &str) -> Action {
-        Action::new(&parse(cmd).unwrap().unwrap(), Some(&window(class, title)), vec![]).after(typed, true)
+        on(cmd, class, title, vec![]).after(typed, true).held_by(Holds::Shell)
+    }
+
+    fn on(cmd: &str, class: &str, title: &str, spots: Vec<Spot>) -> Action {
+        Action::new(&parse(cmd).unwrap().unwrap(), Some(&window(class, title)), spots)
     }
 
     fn asks(cmd: &str, class: &str, title: &str, typed: &str) -> bool {
@@ -313,7 +646,8 @@ mod tests {
         // As does what may be there already, and the question doesn't claim to know it.
         let unsure = act(r#"type "ls\n""#, "foot", "~", "").after("", false);
         assert!(unsure.needs_asking() && unsure.question().contains("there may be more"));
-        assert!(!spares_the_line("Up") && !spares_the_line("ctrl+r") && !spares_the_line("ctrl+shift+v") && spares_the_line("ctrl+c"));
+        assert!(!spares_the_line("Page_Up") && !spares_the_line("Up") && !spares_the_line("ctrl+r") && !spares_the_line("ctrl+shift+v") && spares_the_line("ctrl+c"));
+        assert!(clears_the_line("ctrl+c") && !clears_the_line("ctrl+l") && !clears_the_line("ctrl+shift+c"));
     }
 
     #[test]
@@ -328,8 +662,19 @@ mod tests {
     #[test]
     fn sending_a_message_asks_but_searching_does_not() {
         assert!(asks("key Return", "chrome-web.whatsapp.com__-Default", "WhatsApp", "hi Sam"));
-        assert!(asks("key ctrl+Return", "brave-origin", "Inbox - Gmail", "hi Sam"));
-        assert!(!asks("key Return", "brave-origin", "YouTube", "rust tutorials"));
+        assert!(asks("key ctrl+Return", "chromium", "Inbox - Gmail", "hi Sam"));
+        for field in ["Search", "Search or start a new chat", "Address and search bar", "Suche"] {
+            let entry = control("entry", field, Field::Line);
+            assert!(!on("key Return", "chromium", "YouTube", entry.clone()).needs_asking(), "{field}");
+            assert!(!on(r#"type "kettles\n""#, "signal", "Signal", entry).needs_asking(), "{field}");
+        }
+        // Whatever else Enter does with a field, it may be more than looking something up.
+        for field in ["", "Email address", "Shipping address", "Avatar URL", "Search commands", "Comment"] {
+            assert!(on(r#"type "kettles\n""#, "chromium", "Shop", control("entry", field, Field::Line)).needs_asking(), "{field}");
+        }
+        for text in [r#"type "a\nb""#, r#"type "a\tb\n""#, r#"type "javascript:go()\n""#] {
+            assert!(on(text, "chromium", "Shop", control("entry", "Search", Field::Line)).needs_asking(), "{text}");
+        }
         // Something may be written there from before. Saying "press enter" is asking for just that.
         let enter = act("key Return", "signal", "Signal", "");
         assert!(enter.needs_asking() && !enter.by_the_user().needs_asking());
@@ -338,14 +683,107 @@ mod tests {
 
     #[test]
     fn a_key_is_no_way_around_the_button_rule() {
-        let on = |cmd: &str, name: &str| Action::new(&parse(cmd).unwrap().unwrap(), Some(&window("shop", "Kettles")), button("e1", name));
         for cmd in ["click e1", "key Return", "key space"] {
-            assert!(on(cmd, "Buy now").needs_asking() && !on(cmd, "Next page").needs_asking(), "{cmd}");
+            let on = |name: &str| on(cmd, "shop", "Kettles", button("e1", name));
+            assert!(on("Buy now").needs_asking() && on("Frobnicate").needs_asking() && on("").needs_asking() && !on("Next page").needs_asking(), "{cmd}");
         }
-        assert_eq!(on("key space", "Buy now").question(), "Press space on “Buy now” in Kettles");
-        assert!(!on("key Tab", "Buy now").needs_asking());
+        assert_eq!(on("key space", "shop", "Kettles", button("e1", "Buy now")).question(), "Press space on “Buy now” in Kettles");
+        assert!(!on("key Tab", "shop", "Kettles", button("e1", "Buy now")).needs_asking());
         let drag = |to: &str| Action::new(&parse("drag e1 to e2").unwrap().unwrap(), None, [button("e1", "notes.txt"), button("e2", to)].concat());
-        assert!(drag("Trash").needs_asking() && !drag("Documents").needs_asking());
+        assert!(drag("Trash").effect() == Effect::Acts && drag("Documents").effect() == Effect::Unclear);
+    }
+
+    #[test]
+    fn what_cannot_be_told_asks() {
+        let bare = || vec![Spot::Bare { at: (5, 5), window: (0, 0) }];
+        let click = on("click 5,5", "shop", "Kettles", bare());
+        assert!(click.needs_asking() && !click.clone().by_the_user().needs_asking());
+        assert_eq!(click.question(), "Click a spot the app has no name for in Kettles\n\nThe app doesn't say what that does.");
+        for (kind, name) in [("button", ""), ("link", ""), ("tab", ""), ("listitem", ""), ("button", "Löschen"), ("button", "Continue"), ("button", "Open"), ("button", "Close all"), ("menuitem", "Export"), ("toggle", "Dark"), ("checkbox", "Close"), ("switch", "Wi-Fi"), ("radio", "All"), ("link", "Confirm subscription"), ("link", "Add to cart"), ("listitem", "Turn off"), ("button", "Show password")] {
+            assert!(on("click e1", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name:?}");
+        }
+        // Keys, where the app doesn't say what has the keyboard, or it's nothing that takes text.
+        for cmd in ["key Return", "key space", "key e", "key Delete", "key ctrl+s", "key ctrl+Return", "key super+q", "key XF86AudioMicMute", "type hello", r#"type "hello\n""#] {
+            assert!(asks(cmd, "shop", "Kettles", ""), "{cmd}");
+            assert!(on(cmd, "shop", "Kettles", button("e1", "Frobnicate")).needs_asking(), "{cmd}");
+        }
+        assert!(act("key Return", "shop", "Kettles", "").question().contains("doesn't say what has the keyboard"));
+        assert!(on("key Down", "shop", "Kettles", control("slider", "Price", Field::No)).needs_asking());
+        assert!(asks("key space", "chromium", "Cats - YouTube", ""));
+    }
+
+    #[test]
+    fn looking_around_does_not_ask() {
+        for (kind, name) in [("link", "Contact us"), ("link", "How to add a kettle to your kitchen"), ("tab", "Details"), ("listitem", "Kettle 3"), ("menu", "File"), ("combobox", "Sort by"), ("button", "Close"), ("button", "Next slide"), ("button", "Pause (k)"), ("button", "Play Any Song At All"), ("button", "Show more"), ("button", "Skip Ad"), ("button", "Page 2"), ("button", "Not now")] {
+            assert!(!on("click e1", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name:?}");
+        }
+        for cmd in ["key Escape", "key Tab", "key Down", "key ctrl+Page_Down", "key ctrl+c", "key XF86AudioPlay", "key f11"] {
+            assert!(!asks(cmd, "shop", "Kettles", ""), "{cmd}");
+        }
+        for cmd in ["key ctrl+t", "key ctrl+l", "key ctrl+r", "key alt+Left"] {
+            assert!(!asks(cmd, "chromium", "Kettles", ""), "{cmd}");
+        }
+        for cmd in ["type hello", "key ctrl+a", "key BackSpace", "key ctrl+v", "key x", "click e1"] {
+            assert!(!on(cmd, "signal", "Sam", control("entry", "Message", Field::Text)).needs_asking(), "{cmd}");
+        }
+        assert!(!on(r#"type "One\nTwo\n""#, "org.gnome.TextEditor", "Notes", control("text", "", Field::Text)).needs_asking());
+        assert!(!asks("key k", "chromium", "Cats - YouTube", "") && !asks("key space", "mpv", "Cats", ""));
+        // A film can be called anything, and a link to one is still a link.
+        assert!(!on("click e1", "chromium", "Cats - YouTube", control("link", "Start Me Up", Field::No)).needs_asking());
+        // The title is the page's to choose, so it has to end the way that site's do.
+        assert!(asks("key k", "chromium", "YouTube tips - Mail", ""));
+    }
+
+    #[test]
+    fn some_steps_pass_the_keyboard_on() {
+        let stays = |cmd: &str| on(cmd, "shop", "Kettles", control("entry", "Search", Field::Line)).keeps_the_keyboard();
+        assert!(stays("type blue") && stays("key ctrl+a") && stays("key BackSpace") && stays("key Left"));
+        for cmd in [r#"type "blue\n""#, r#"type "blue\tred""#, "key Tab", "key Return", "key ctrl+l", "key Escape", "click e1", "open YouTube", "shortcut Next window"] {
+            assert!(!stays(cmd), "{cmd}");
+        }
+        assert!(!on("type blue", "shop", "Kettles", button("e1", "Close")).keeps_the_keyboard());
+        assert!(!act(r#"type "ls\n""#, "foot", "~", "").keeps_the_keyboard() && act("type ls", "foot", "~", "").keeps_the_keyboard());
+        assert_eq!(on("key Tab", "shop", "Kettles", button("e7", "Close")).focus(), Some("e7"));
+    }
+
+    #[test]
+    fn in_a_call_the_same_words_mean_more() {
+        let click = |title: &str, name: &str| on("click e1", "chromium", title, button("e1", name)).needs_asking();
+        assert!(!click("Cats - YouTube", "Unmute") && click("Meet - abc", "Unmute") && click("Weekly | Zoom", "Video"));
+        assert!(!click("Meet - abc", "Show more"));
+    }
+
+    #[test]
+    fn a_program_in_a_terminal_is_not_a_shell() {
+        for holds in [Holds::Program("vim".into()), Holds::Unknown] {
+            for cmd in ["type dd", r#"type "ls\n""#, "key y", "key Return", "key ctrl+c", "key Up"] {
+                assert!(act(cmd, "foot", "~", "").held_by(holds.clone()).needs_asking(), "{cmd} in {holds:?}");
+            }
+            assert!(!act("key Page_Up", "foot", "~", "").held_by(holds).needs_asking());
+        }
+        let y = act(r#"type "y\n""#, "foot", "~", "").held_by(Holds::Program("pacman".into()));
+        assert_eq!(y.question(), "Enter “y” into pacman, in the terminal");
+        assert!(!act(r#"type "y\n""#, "foot", "~", "").allowed(Some(&y), false));
+        assert!(!asks("key Up", "foot", "~", "") && !asks("key ctrl+c", "foot", "~", ""));
+        let hidden = Action::new(&Cmd::Type("ls\u{4}".into()), Some(&window("foot", "~")), vec![]).held_by(Holds::Shell);
+        assert!(hidden.needs_asking());
+    }
+
+    #[test]
+    fn a_shortcut_that_could_do_anything_asks() {
+        let bind = |description: &str, custom: bool, action: config::Action| Bind { mods: 0, key: "x".into(), description: description.into(), action, source: String::new(), custom, release: false };
+        let exec = |c: &str| config::Action::Exec(c.into());
+        let asks = |b: &Bind| on("shortcut x", "foot", "~", vec![]).running(b).needs_asking();
+        assert!(!asks(&bind("Next workspace", false, exec("x"))) && asks(&bind("Universal paste", false, exec("x"))) && asks(&bind("Mute microphone", false, exec("x"))));
+        assert!(asks(&bind("Sync", true, exec("~/bin/sync --all"))) && asks(&bind("Mail", true, exec("uwsm-app -- mail; rm x"))));
+        assert!(!asks(&bind("Mail", true, exec("uwsm-app -- thunderbird"))));
+        assert!(only_opens(&bind("Next workspace", false, exec("x"))) && !only_opens(&bind("Sync", true, exec("sync"))) && !only_opens(&bind("Shut down", false, exec("x"))));
+    }
+
+    #[test]
+    fn opening_a_program_file_asks() {
+        assert!(asks("open /bin/ls", "foot", "~", "") && asks("open /x/evil.desktop", "foot", "~", ""));
+        assert!(!asks("open /etc/hostname", "foot", "~", "") && !asks("open /etc", "foot", "~", "") && !asks("open YouTube", "foot", "~", ""));
     }
 
     #[test]
@@ -381,7 +819,7 @@ mod tests {
         assert!(act("shortcut Shut down", "mpv", "One", "").allowed(Some(&act("shortcut Shut down", "mpv", "Two", "")), false));
         // Somewhere without a name is the same place only while its window stays put.
         let bare = |window| Action { on: vec![Spot::Bare { at: (5, 5), window }], ..agreed.clone() };
-        assert!(!bare((0, 0)).needs_asking() && !bare((9, 0)).allowed(Some(&bare((0, 0))), true));
+        assert!(bare((0, 0)).allowed(Some(&bare((0, 0))), true) && !bare((9, 0)).allowed(Some(&bare((0, 0))), true));
     }
 
     #[test]

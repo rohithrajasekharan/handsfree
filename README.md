@@ -250,16 +250,30 @@ its own earlier tools, not times that could be compared with these.
 
 ## Safety and privacy
 
-- It asks before sending, posting, buying or deleting. These rules are in the
-  program, not only in the model's instructions. It waits for as long as you take:
-  nothing goes ahead without your yes.
+- It asks before sending, posting, buying or deleting, and before anything the model
+  wants to do whose effect it can't tell. These rules are in the program, not only in
+  the model's instructions. It waits for as long as you take: nothing goes ahead
+  without your yes.
 - A yes is for the one action you were shown: that command, or that button, key or
   text in that window. It's looked up again right before it's done, and if anything
   about it changed, you're asked again. The model can add a few words, which are marked
   as its own and approve nothing. If a question is too long to show in full, the action
   isn't done.
-- It goes by the English name an app gives a button. Where there's none, or a harmless
-  one, it's up to the model to ask.
+- What the model may do without asking is a fixed list: open apps, addresses and files
+  that aren't programs, follow links, pick, open and close tabs, pick list items, scroll,
+  move around with keys, write in a field, press Enter in a search field, use Omarchy's
+  own shortcuts except those that paste, record, share or switch something off, and
+  press buttons whose English name says they only show, close or play something, such as
+  "Next", "Close" or "Show more".
+- Everything else asks first: buttons with any other name or in another language, links
+  that lead nowhere or are called something like "Confirm", switches, controls and places
+  without a name, dragging, other keys, your own shortcuts that do more than open an
+  app, and keys for a program in a terminal. So does an app that doesn't say what has
+  the keyboard, except for keys that only move around.
+- What you name yourself, in words it understands without the model, such as "click
+  Next" or "type hello", is done at once unless it's known to send, buy or delete.
+- It goes by what the app or page says. One that calls its buy button "Next page", or
+  buys when a link is followed, isn't seen through.
 - Commands that only look, such as `ls`, `cat` and `git status`, run at once.
   Any other command, in a shell or typed into a terminal, is shown in full and
   waits for your answer: Enter or Escape, or say "yes" or "no". Only what you say
@@ -267,6 +281,9 @@ its own earlier tools, not times that could be compared with these.
   can't tell whether you said yes, it asks again. A
   command it doesn't know counts as one that changes something, and so does one
   that would show passwords or keys.
+- In a terminal it checks that a shell is waiting for a command, not a program or a
+  script, and that nothing else can be on the line. If it can't tell, it asks, even
+  about `ls`. The model clears the line first with Ctrl+C, so that's rare.
 - It never types into password fields.
 - While a password manager is on screen, no picture is taken. Its controls are never
   read and its window title is never sent. Add other apps under
