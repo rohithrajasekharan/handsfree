@@ -64,7 +64,7 @@ pub enum ToUi {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FromUi {
-    /// The omadive shortcut.
+    /// The handsfree shortcut.
     Toggle,
     /// Escape while the bar isn't focused.
     Escape,
@@ -80,8 +80,8 @@ pub enum FromUi {
     Chord(String),
 }
 
-/// Names registered with the compositor; `hl.dsp.global("omadive:toggle")` presses one.
-pub const APP: &str = "omadive";
+/// Names registered with the compositor; `hl.dsp.global("handsfree:toggle")` presses one.
+pub const APP: &str = "handsfree";
 
 struct Surface {
     layer: LayerSurface,
@@ -152,7 +152,7 @@ pub fn start(theme: Theme, position: Position) -> Result<(Sender<ToUi>, tokio::s
                 }
             });
             if let Err(e) = result {
-                eprintln!("omadive: the display connection closed: {e}");
+                eprintln!("handsfree: the display connection closed: {e}");
                 std::process::exit(1);
             }
         }
@@ -185,10 +185,10 @@ fn setup(
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let shortcuts: HyprlandGlobalShortcutsManagerV1 =
-        globals.bind(&qh, 1..=1, ()).context("omadive needs Hyprland's global shortcuts")?;
+        globals.bind(&qh, 1..=1, ()).context("handsfree needs Hyprland's global shortcuts")?;
     for (id, event, what) in [
-        ("toggle", FromUi::Toggle, "Open omadive, or stop what it's doing"),
-        ("escape", FromUi::Escape, "Stop omadive (press twice)"),
+        ("toggle", FromUi::Toggle, "Open handsfree, or stop what it's doing"),
+        ("escape", FromUi::Escape, "Stop handsfree (press twice)"),
     ] {
         shortcuts.register_shortcut(id.into(), APP.into(), what.into(), String::new(), &qh, Shortcut(event));
     }
@@ -309,7 +309,7 @@ impl Ui {
         let output = self.outputs.outputs().find(|o| self.outputs.info(o).is_some_and(|i| i.name.as_deref() == Some(&monitor.name)));
         let wl = self.compositor.create_surface(&self.qh);
         let viewport = self.viewporter.get_viewport(&wl, &self.qh, ());
-        let namespace = if overlay { "omadive-marks" } else { "omadive" };
+        let namespace = if overlay { "handsfree-marks" } else { "handsfree" };
         let layer = self.shell.create_layer_surface(&self.qh, wl, Layer::Overlay, Some(namespace), output.as_ref());
         let pixels = if overlay {
             let (w, h) = monitor.logical();

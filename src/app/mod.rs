@@ -1,4 +1,4 @@
-//! The omadive window: `omadive app`, the launcher entry and the bar icon.
+//! The handsfree window: `handsfree app`, the launcher entry and the bar icon.
 //!
 //! Every change is saved and applied at once. Anything that can take a moment
 //! happens on a thread that reports back, so the window never stalls.
@@ -34,7 +34,7 @@ use std::{
 };
 use widgets::Look;
 
-const APP_ID: &str = "omadive";
+const APP_ID: &str = "handsfree";
 /// How often to notice changes made elsewhere: the theme, the bar, the file.
 const LOOK_AROUND: Duration = Duration::from_millis(700);
 const RECORD_FOR: Duration = Duration::from_secs(15);
@@ -61,7 +61,7 @@ const PAGES: [(Page, &str, &str); 5] = [
 struct Around {
     look: Look,
     settings: Result<Settings, String>,
-    /// The running omadive's one-word state, or None when it isn't running.
+    /// The running handsfree's one-word state, or None when it isn't running.
     state: Option<String>,
     place: Place,
     login: bool,
@@ -173,7 +173,7 @@ fn look_around(mics: bool) -> Around {
     }
 }
 
-/// Tell a running omadive to read the settings again.
+/// Tell a running handsfree to read the settings again.
 fn reload() -> Result<()> {
     if let Ok(mut line) = Line::open(&json!({"cmd": "reload"})) {
         line.next()?;
@@ -290,7 +290,7 @@ impl App {
         }
     }
 
-    /// Save what the controls show, and have a running omadive follow.
+    /// Save what the controls show, and have a running handsfree follow.
     fn save(&mut self) {
         if self.around.settings.is_err() {
             return self.say("Fix the settings file first; saving now would throw away what's in it", true);
@@ -313,7 +313,7 @@ impl App {
         self.desk.start(|_| {
             Event::Chord((|| {
                 let mut line = Line::open(&json!({"cmd": "record"}))?;
-                let stream = line.hang_up().context("lost omadive")?;
+                let stream = line.hang_up().context("lost handsfree")?;
                 std::thread::spawn(move || {
                     std::thread::sleep(RECORD_FOR);
                     let _ = stream.shutdown(Shutdown::Both);
@@ -332,7 +332,7 @@ impl App {
 
     fn listen(&mut self) {
         self.listening = Listening::default();
-        let opened = Line::open(&json!({"cmd": "hear"})).and_then(|line| line.hang_up().context("lost omadive").map(|s| (line, s)));
+        let opened = Line::open(&json!({"cmd": "hear"})).and_then(|line| line.hang_up().context("lost handsfree").map(|s| (line, s)));
         match opened {
             Err(e) => self.listening.problem = Some(format!("{e:#}")),
             Ok((mut line, stream)) => {
@@ -372,7 +372,7 @@ impl App {
                 })?;
                 let mut later = took.first;
                 later.sort();
-                let typical = later.get(later.len() / 2).copied().context("it answered, but not with anything omadive can do")?;
+                let typical = later.get(later.len() / 2).copied().context("it answered, but not with anything handsfree can do")?;
                 Ok((took.start, typical))
             })())
         });
@@ -462,7 +462,7 @@ pub fn run() -> Result<()> {
     if let Some(open) = hypr::windows().unwrap_or_default().iter().find(|w| w.class == APP_ID) {
         return hypr::focus_window(&open.address);
     }
-    let viewport = egui::ViewportBuilder::default().with_app_id(APP_ID).with_title("Omadive").with_inner_size([900.0, 680.0]).with_min_inner_size([360.0, 300.0]);
+    let viewport = egui::ViewportBuilder::default().with_app_id(APP_ID).with_title("Handsfree").with_inner_size([900.0, 680.0]).with_min_inner_size([360.0, 300.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(APP_ID, options, Box::new(|cc| Ok(Box::new(App::new(cc))))).map_err(|e| anyhow!("couldn't open a window: {e}"))
 }

@@ -1,4 +1,4 @@
-//! omadive in the Omarchy shell: the bar widget, the app launcher entry, and
+//! handsfree in the Omarchy shell: the bar widget, the app launcher entry, and
 //! where the icon sits.
 
 use crate::omarchy::config::{config_home, home, omarchy_path};
@@ -21,7 +21,7 @@ pub enum Place {
 /// Omarchy names plugins after whoever installs them.
 pub fn id() -> String {
     let user: String = std::env::var("USER").unwrap_or_default().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    format!("{}.omadive", if user.is_empty() { "local" } else { &user })
+    format!("{}.handsfree", if user.is_empty() { "local" } else { &user })
 }
 
 fn dir() -> PathBuf {
@@ -46,20 +46,20 @@ fn folder(widget: &str) -> String {
 
 fn files(program: &str) -> Vec<(PathBuf, String)> {
     let id = id();
-    let author = id.trim_end_matches(".omadive");
+    let author = id.trim_end_matches(".handsfree");
     // Both the shell command and the QML string it sits in need it quoted.
     let in_qml = program.replace('\\', "\\\\").replace('"', "\\\"");
     let fill = |text: &str| text.replace("@ID@", &id).replace("@AUTHOR@", author).replace("@VERSION@", env!("CARGO_PKG_VERSION")).replace("@PROGRAM@", &in_qml);
     let mut files = vec![
         (
-            data_home().join("applications/omadive.desktop"),
+            data_home().join("applications/handsfree.desktop"),
             format!(
-                "[Desktop Entry]\nType=Application\nName=Omadive\nComment=Say or type what you want and it happens on your desktop\nExec={} app\nIcon=omadive\nTerminal=false\nCategories=Utility;\nKeywords=voice;assistant;computer use;claude;\nStartupWMClass=omadive\n",
+                "[Desktop Entry]\nType=Application\nName=Handsfree\nComment=Say or type what you want and it happens on your desktop\nExec={} app\nIcon=handsfree\nTerminal=false\nCategories=Utility;\nKeywords=voice;assistant;computer use;claude;\nStartupWMClass=handsfree\n",
                 // Desktop files quote with double quotes, not single ones.
                 if program.starts_with('\'') { format!("\"{}\"", program.trim_matches('\'')) } else { program.into() }
             ),
         ),
-        (data_home().join("icons/hicolor/scalable/apps/omadive.svg"), include_str!("../assets/omadive.svg").into()),
+        (data_home().join("icons/hicolor/scalable/apps/handsfree.svg"), include_str!("../assets/handsfree.svg").into()),
     ];
     if shell_present() {
         let dir = dir();
@@ -164,11 +164,11 @@ mod tests {
 
     #[test]
     fn finds_the_icon_wherever_it_was_put() {
-        let shell = serde_json::json!({"bar": {"layout": {"left": [{"id": "omarchy.workspaces"}], "center": ["omarchy.clock"], "centerEnd": [{"id": "me.omadive"}], "right": []}}});
-        assert_eq!(find(&shell, "me.omadive"), Place::Center);
+        let shell = serde_json::json!({"bar": {"layout": {"left": [{"id": "omarchy.workspaces"}], "center": ["omarchy.clock"], "centerEnd": [{"id": "me.handsfree"}], "right": []}}});
+        assert_eq!(find(&shell, "me.handsfree"), Place::Center);
         assert_eq!(find(&shell, "omarchy.clock"), Place::Center);
         assert_eq!(find(&shell, "omarchy.workspaces"), Place::Left);
-        assert_eq!(find(&serde_json::json!({}), "me.omadive"), Place::Off);
+        assert_eq!(find(&serde_json::json!({}), "me.handsfree"), Place::Off);
     }
 
     /// `PLACE=left cargo test -- --ignored moves_the_real_icon`
@@ -191,14 +191,14 @@ mod tests {
 
     #[test]
     fn fills_in_the_plugin() {
-        let all = files("'/home/a b/omadive'");
+        let all = files("'/home/a b/handsfree'");
         let get = |end: &str| all.iter().find(|(p, _)| p.ends_with(end)).map(|(_, t)| t.clone());
-        assert!(get("omadive.desktop").unwrap().contains("Exec=\"/home/a b/omadive\" app\n"));
+        assert!(get("handsfree.desktop").unwrap().contains("Exec=\"/home/a b/handsfree\" app\n"));
         if let Some(manifest) = get("manifest.json") {
             let manifest: Value = serde_json::from_str(&manifest).unwrap();
             assert_eq!(manifest["id"], id());
             let widget = manifest["entryPoints"]["barWidget"].as_str().unwrap();
-            assert!(get(widget).unwrap().contains(r#"program: "'/home/a b/omadive'""#));
+            assert!(get(widget).unwrap().contains(r#"program: "'/home/a b/handsfree'""#));
             assert!(all.iter().all(|(_, t)| !["@ID@", "@PROGRAM@", "@VERSION@", "@AUTHOR@", "@FOLDER@"].iter().any(|m| t.contains(m))));
         }
     }

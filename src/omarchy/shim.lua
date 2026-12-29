@@ -170,7 +170,7 @@ local function resolve(action)
   return "press", ""
 end
 
-function __omadive_finish()
+function __handsfree_finish()
   local out = {}
   for _, b in ipairs(record.binds) do
     if not b.dead then

@@ -3,7 +3,7 @@
 //!
 //! Many laptops come with every microphone gain at its maximum. Room noise then
 //! fills most of the range, and speech on top of it is cut off into noise that
-//! no recogniser can read. So while omadive listens it turns such a microphone
+//! no recogniser can read. So while handsfree listens it turns such a microphone
 //! down, and puts the user's own level back when it stops.
 
 use crate::omarchy::config::state_home;
@@ -159,7 +159,7 @@ struct Memory {
 
 impl Memory {
     fn path() -> PathBuf {
-        state_home().join("omadive/microphones.json")
+        state_home().join("handsfree/microphones.json")
     }
     fn load() -> Self {
         std::fs::read(Self::path()).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
@@ -168,7 +168,7 @@ impl Memory {
         let path = Self::path();
         let _ = std::fs::create_dir_all(path.parent().unwrap());
         if let Err(e) = std::fs::write(&path, serde_json::to_vec_pretty(self).unwrap()) {
-            eprintln!("omadive: couldn't remember the microphone's level: {e}");
+            eprintln!("handsfree: couldn't remember the microphone's level: {e}");
         }
     }
 }
@@ -180,7 +180,7 @@ fn set(name: &str, volumes: &[u32]) -> Result<()> {
     pactl(&args).map(drop)
 }
 
-/// Put back levels an omadive that was killed couldn't.
+/// Put back levels a handsfree that was killed couldn't.
 pub fn recover() {
     let mut memory = Memory::load();
     if memory.restore.is_empty() {
@@ -230,7 +230,7 @@ impl Leveler {
                 self.cut = cut;
                 self.recent.clear();
             }
-            Err(e) => eprintln!("omadive: {e:#}"),
+            Err(e) => eprintln!("handsfree: {e:#}"),
         }
     }
 

@@ -14,7 +14,7 @@ pub enum Heard {
     /// the speaker is pausing, and may be done.
     Partial(String, bool),
     /// What was said, and how the second model heard it if that differs. It's
-    /// only asked when the first try is nothing omadive knows.
+    /// only asked when the first try is nothing handsfree knows.
     Final(String, Option<String>),
     Level(f32),
     /// The microphone is on but gives nothing yet, or now it does.
@@ -40,7 +40,7 @@ pub fn model_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map_or_else(|| home().join(".local/share"), PathBuf::from)
-        .join("omadive/speech")
+        .join("handsfree/speech")
 }
 
 fn second_dir() -> PathBuf {
@@ -76,7 +76,7 @@ pub fn outdated() -> bool {
 /// Download the model, check it, and unpack it.
 pub fn install() -> Result<()> {
     if !cfg!(feature = "voice") {
-        bail!("this omadive was built without voice");
+        bail!("this handsfree was built without voice");
     }
     let dir = model_dir();
     let parent = dir.parent().unwrap();
@@ -91,7 +91,7 @@ pub fn install() -> Result<()> {
         println!("Downloading the second speech model, for names (182 MB)…");
         if let Err(e) = unpack("second", SECOND, SECOND_SHA256, &second_dir(), |_| Ok(())) {
             // Talking works without it.
-            eprintln!("The second speech model isn't here yet ({e:#}). Run `omadive setup --voice` to try again.");
+            eprintln!("The second speech model isn't here yet ({e:#}). Run `handsfree setup --voice` to try again.");
         }
     }
     Ok(())
@@ -141,7 +141,7 @@ fn fetch(name: &str, sha256: &str, to: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether words are something omadive can act on as they are.
+/// Whether words are something handsfree can act on as they are.
 pub type Known = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[cfg(feature = "voice")]
@@ -298,7 +298,7 @@ mod engine {
     impl Ears {
         pub fn load(dir: &Path) -> Result<Self> {
             let file = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
-            let again = "delete its folder and run `omadive setup --voice` again";
+            let again = "delete its folder and run `handsfree setup --voice` again";
             let recognizer = recognizer(dir).with_context(|| format!("the speech model didn't load; {again}"))?;
             let mut config = VadModelConfig { sample_rate: RATE, num_threads: 1, ..Default::default() };
             config.silero_vad = SileroVadModelConfig {
@@ -651,7 +651,7 @@ mod engine {
 
         fn open(mic: Mic, level: bool, headset: Option<String>, warm: Option<Warm>) -> Result<Self> {
             if mic.muted {
-                bail!("{} is muted. Unmute it, or choose another in the omadive app", mic.label);
+                bail!("{} is muted. Unmute it, or choose another in the handsfree app", mic.label);
             }
             let awake = warm.is_some();
             let (raw, music) = match warm {
@@ -674,7 +674,7 @@ mod engine {
             // Two and a half seconds, or eight.
             let patience = if self.slow() { 100 } else { 31 };
             if self.silent.is_some_and(|n| n > patience) {
-                bail!("no sound is coming from {}. Choose another microphone in the omadive app", self.mic.label);
+                bail!("no sound is coming from {}. Choose another microphone in the handsfree app", self.mic.label);
             }
             if let Some(level) = &mut self.level {
                 level.hear(&samples, self.raw.waiting());
@@ -714,7 +714,7 @@ mod engine {
     }
 
     fn without_canceller(why: &anyhow::Error) {
-        eprintln!("omadive: no echo canceller ({why:#}), so nothing said while the computer plays sound is acted on");
+        eprintln!("handsfree: no echo canceller ({why:#}), so nothing said while the computer plays sound is acted on");
     }
 
     fn work(orders: mpsc::Receiver<Order>, out: UnboundedSender<Heard>, known: Known) {

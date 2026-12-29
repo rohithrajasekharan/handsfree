@@ -1,9 +1,10 @@
 [package]
-name = "omadive"
+name = "handsfree"
 version = "0.5.0"
 edition = "2024"
 description = "Realtime computer use for Omarchy: say or type it, and it happens on your desktop"
 license = "MIT"
+repository = "https://github.com/rohithrajasekharan/handsfree"
 
 [features]
 default = ["voice"]

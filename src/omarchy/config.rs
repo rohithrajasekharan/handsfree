@@ -106,7 +106,7 @@ pub fn read_files(entry: &Path) -> Result<Desktop> {
         }
         Ok(VmState::Continue)
     })?;
-    lua.load(include_str!("shim.lua")).set_name("=omadive").exec()?;
+    lua.load(include_str!("shim.lua")).set_name("=handsfree").exec()?;
 
     let mut desktop = Desktop::default();
     // A mistake halfway down shouldn't lose the binds above it.
@@ -116,7 +116,7 @@ pub fn read_files(entry: &Path) -> Result<Desktop> {
     }
     let (binds, options): (Vec<Table>, Table) = lua
         .globals()
-        .get::<mlua::Function>("__omadive_finish")?
+        .get::<mlua::Function>("__handsfree_finish")?
         .call(())
         .map_err(|e| anyhow!("collecting binds: {e}"))?;
 
@@ -258,7 +258,7 @@ mod tests {
     use super::*;
 
     fn eval(lua: &str) -> Desktop {
-        let dir = std::env::temp_dir().join(format!("omadive-cfg-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let dir = std::env::temp_dir().join(format!("handsfree-cfg-{}-{:?}", std::process::id(), std::thread::current().id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("hyprland.lua");
         std::fs::write(&file, lua).unwrap();
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn reading_never_writes_or_runs_anything() {
-        let marker = std::env::temp_dir().join(format!("omadive-marker-{}", std::process::id()));
+        let marker = std::env::temp_dir().join(format!("handsfree-marker-{}", std::process::id()));
         let m = marker.display();
         let d = eval(&format!(
             r#"

@@ -1,5 +1,5 @@
-//! What omadive read from this machine, for the panel in the bar and for
-//! `omadive config`.
+//! What handsfree read from this machine, for the panel in the bar and for
+//! `handsfree config`.
 
 use crate::{
     hypr, llm,
@@ -27,7 +27,7 @@ pub fn build(desktop: &Desktop, settings: &Settings) -> Panel {
         sections.push(("Problems".to_string(), desktop.warnings.iter().map(|w| row("", w, "")).collect()));
     }
 
-    let hotkey = if settings.hotkey.is_empty() { "not set, run `omadive setup`".into() } else { pretty(&settings.hotkey) };
+    let hotkey = if settings.hotkey.is_empty() { "not set, run `handsfree setup`".into() } else { pretty(&settings.hotkey) };
     let model = match llm::choose(&settings.model) {
         Ok((_, how)) => how,
         Err(e) => e.to_string(),
@@ -37,12 +37,12 @@ pub fn build(desktop: &Desktop, settings: &Settings) -> Panel {
         n => format!("goes ahead after {n}s unless you say no"),
     };
     sections.push((
-        "omadive".into(),
+        "handsfree".into(),
         vec![
             row("Shortcut", hotkey, ""),
             row("Model", format!("{}, {} effort", settings.model.name, settings.model.effort), ""),
             row("Through", model, ""),
-            row("Voice", if crate::voice::installed() { "ready, runs on this machine" } else { "off, `omadive setup --voice` adds it" }, ""),
+            row("Voice", if crate::voice::installed() { "ready, runs on this machine" } else { "off, `handsfree setup --voice` adds it" }, ""),
             row("Risky actions", confirm, ""),
             row("Never looks at", settings.privacy.never_look_at.join(", "), ""),
             row("Settings file", tilde(&settings::path().to_string_lossy()), ""),

@@ -53,9 +53,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open the omadive window (also what plain `omadive` does)
+    /// Open the handsfree window (also what plain `handsfree` does)
     App,
-    /// Read your config, pick a free shortcut and add omadive to Hyprland
+    /// Read your config, pick a free shortcut and add handsfree to Hyprland
     Setup {
         /// Use this shortcut, e.g. "SUPER + D"
         #[arg(long)]
@@ -73,7 +73,7 @@ enum Command {
         #[arg(long)]
         no_browser: bool,
     },
-    /// Take omadive out of your Hyprland config
+    /// Take handsfree out of your Hyprland config
     Uninstall,
     /// Run in the background (Hyprland starts this for you after setup)
     Daemon {
@@ -81,20 +81,20 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
-    /// Open the bar, or close it and stop what omadive is doing
+    /// Open the bar, or close it and stop what handsfree is doing
     Toggle,
-    /// Stop what omadive is doing
+    /// Stop what handsfree is doing
     Stop,
     /// Carry out a request and wait for it to finish
     Run { request: Vec<String> },
-    /// Show what omadive read from your config
+    /// Show what handsfree read from your config
     Config {
         /// Only lines with all of these words
         filter: Vec<String>,
         /// Open it in the bar instead
         #[arg(long)]
         bar: bool,
-        /// Have the running omadive read the files again
+        /// Have the running handsfree read the files again
         #[arg(long)]
         reload: bool,
         #[arg(long)]
@@ -111,7 +111,7 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    // Rust ignores SIGPIPE, which turns `omadive config | head` into a crash.
+    // Rust ignores SIGPIPE, which turns `handsfree config | head` into a crash.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let command = Cli::parse().command.unwrap_or(Command::App);
     if matches!(command, Command::Daemon { .. } | Command::App) {

@@ -174,7 +174,7 @@ const SITES: &[(&str, &str, &str)] = &[
 ];
 
 static POLITE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:hey|hi|ok|okay|so|now|um|uh|please|just|omadive|can you|could you|would you|will you|i want to|i want you to|i'd like to|i need to|let's|lets|go ahead and)[ ,]+)+").unwrap()
+    Regex::new(r"(?i)^(?:(?:hey|hi|ok|okay|so|now|um|uh|please|just|hands ?free|can you|could you|would you|will you|i want to|i want you to|i'd like to|i need to|let's|lets|go ahead and)[ ,]+)+").unwrap()
 });
 static POLITE_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:[ ,]+(?:please|for me|thanks|thank you|real quick|right now|now))+$").unwrap());
@@ -829,7 +829,7 @@ mod tests {
             site("Google Maps", "https://maps.google.com"),
             site("Youtube Music", "https://music.youtube.com"),
             app("Space Rally 2.0", "rally"),
-            app("Omadive", "omadive"),
+            app("Handsfree", "handsfree"),
             app("Print Settings", "print"),
             app("Document Viewer", "papers"),
         ];
@@ -846,12 +846,12 @@ mod tests {
             ("go to maps", "Google Maps"),
             ("open music", "Youtube Music"),
             ("open space rally", "Space Rally 2.0"),
-            ("Open Nomadie.", "Omadive"),
+            ("Open Hans fee.", "Handsfree"),
         ] {
             assert_eq!(opens(heard), name, "{heard}");
         }
         for heard in ["open settings", "open the second link", "open viewer", "open the new report", "open my letters", "open google flights in the browser"] {
-            assert!(!["Apple TV", "Print Settings", "Document Viewer", "Omadive", "Google Maps", "Google Keep"].contains(&opens(heard).as_str()), "{heard}: {}", opens(heard));
+            assert!(!["Apple TV", "Print Settings", "Document Viewer", "Handsfree", "Google Maps", "Google Keep"].contains(&opens(heard).as_str()), "{heard}: {}", opens(heard));
         }
         assert!(r.teachable("open apple tv") && !r.teachable("open https://google.com/search?q=x") && !r.teachable("press enter") && !r.teachable("open the second link"));
     }

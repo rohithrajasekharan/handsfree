@@ -69,7 +69,7 @@ pub const MODELS: [(&str, &str, &str); 4] = [
 const FALL_BACK: [&str; 7] =
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"];
 
-/// Which way requests will go, and why, for `omadive config`.
+/// Which way requests will go, and why, for `handsfree config`.
 pub fn choose(settings: &settings::Model) -> Result<(Provider, String)> {
     let api = api_credentials();
     let cli = claude_command();
@@ -230,11 +230,11 @@ impl ClaudeCode {
     fn spawn(settings: &settings::Model, system: &str) -> Result<Self> {
         let path = claude_command().context("the `claude` command isn't installed")?;
         // An empty folder, so no project instructions or files come along.
-        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR isn't set")?).join("omadive-empty");
+        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR isn't set")?).join("handsfree-empty");
         std::fs::create_dir_all(&dir)?;
         let mut child = Command::new(path)
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
-            // It only answers. omadive decides what runs.
+            // It only answers. handsfree decides what runs.
             .args(["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"])
             .args(["--model", &settings.name, "--effort", &settings.effort, "--system-prompt", system])
             .current_dir(dir)
@@ -306,7 +306,7 @@ impl ClaudeCode {
             return Ok(());
         }
         self.requests += 1;
-        let id = format!("omadive-{}", self.requests);
+        let id = format!("handsfree-{}", self.requests);
         self.write(json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}))?;
         // An interrupted answer ends in a result marked as an error.
         let drain = async { while let Ok(Some(_)) = self.next().await {} };

@@ -379,15 +379,15 @@ fn keymap_for(chars: &[char]) -> String {
         symbols += &format!("key <K{n}> {{ [ U{:04X} ] }};\n", *c as u32);
     }
     format!(
-        "xkb_keymap {{\nxkb_keycodes \"omadive\" {{ minimum = 8; maximum = 255;\n{codes}}};\n\
-         xkb_types \"omadive\" {{ include \"complete\" }};\n\
-         xkb_compatibility \"omadive\" {{ include \"complete\" }};\n\
-         xkb_symbols \"omadive\" {{\n{symbols}}};\n}};\n"
+        "xkb_keymap {{\nxkb_keycodes \"handsfree\" {{ minimum = 8; maximum = 255;\n{codes}}};\n\
+         xkb_types \"handsfree\" {{ include \"complete\" }};\n\
+         xkb_compatibility \"handsfree\" {{ include \"complete\" }};\n\
+         xkb_symbols \"handsfree\" {{\n{symbols}}};\n}};\n"
     )
 }
 
 fn set_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &str) -> Result<()> {
-    let mut file = memfd("omadive-keymap")?;
+    let mut file = memfd("handsfree-keymap")?;
     file.write_all(keymap.as_bytes())?;
     file.write_all(&[0])?;
     keyboard.keymap(KeymapFormat::XkbV1 as u32, file.as_fd(), keymap.len() as u32 + 1);

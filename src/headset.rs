@@ -1,7 +1,7 @@
 //! Bluetooth headsets, which can either play music well or be a microphone.
 //!
 //! Recording from one makes the sound system switch it to call quality. So
-//! omadive only does that while nothing plays on it: when something does, or is
+//! handsfree only does that while nothing plays on it: when something does, or is
 //! about to, it lets go and puts the headset back to music itself, as the sound
 //! system would only do so four seconds later.
 
@@ -133,7 +133,7 @@ fn music_profile(dump: &Value, address: &str) -> Option<(u64, u64)> {
 
 impl Drop for Music {
     fn drop(&mut self) {
-        // Omadive's own recordings take a moment to go. What stays is someone
+        // Handsfree's own recordings take a moment to go. What stays is someone
         // else's, such as a call, and needs the microphone.
         for _ in 0..8 {
             if !self.in_use() {

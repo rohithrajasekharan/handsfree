@@ -1,4 +1,4 @@
-//! `omadive setup`: read the user's config, find a shortcut that's free in it,
+//! `handsfree setup`: read the user's config, find a shortcut that's free in it,
 //! and add two marked blocks to their Hyprland files.
 
 use crate::{
@@ -18,8 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BEGIN: &str = "-- >>> omadive begin";
-const END: &str = "-- <<< omadive end";
+const BEGIN: &str = "-- >>> handsfree begin";
+const END: &str = "-- <<< handsfree end";
 /// Tried in order; the first one nothing uses wins.
 const CHORDS: &[&str] = &["SUPER + D", "SUPER + Y", "SUPER + I", "SUPER + ALT + D", "SUPER + CTRL + D", "SUPER + SHIFT + D", "SUPER + ALT + Y", "SUPER + CTRL + ALT + D"];
 
@@ -76,7 +76,7 @@ pub fn run(options: Options) -> Result<()> {
             edits.push((file, before, after));
         }
     }
-    println!("\nThe Omadive app goes in the app launcher{}", if plugin::shell_present() { ", with a plugin for its icon in the Omarchy bar" } else { "" });
+    println!("\nThe Handsfree app goes in the app launcher{}", if plugin::shell_present() { ", with a plugin for its icon in the Omarchy bar" } else { "" });
     if options.voice && !voice::installed() || voice::outdated() {
         println!("\nSpeech models: up to 290 MB into {}", tilde(&voice::model_dir().to_string_lossy()));
     }
@@ -94,12 +94,12 @@ pub fn run(options: Options) -> Result<()> {
         println!("Restart your browser once so it shares its pages' controls.");
     }
     if !voice::installed() {
-        println!("Voice is off. `omadive setup --voice` adds it.");
+        println!("Voice is off. `handsfree setup --voice` adds it.");
     }
     // Autostart only counts from the next login, and an older copy may be running.
     quit_running();
-    start_running().context("your config is ready, but omadive didn't start; run `omadive daemon` to see why")?;
-    println!("\nReady: press {}, or open Omadive from the app launcher for its settings.", pretty(&key));
+    start_running().context("your config is ready, but handsfree didn't start; run `handsfree daemon` to see why")?;
+    println!("\nReady: press {}, or open Handsfree from the app launcher for its settings.", pretty(&key));
     Ok(())
 }
 
@@ -109,14 +109,14 @@ fn hypr_file(name: &str) -> Result<PathBuf> {
 
 fn bind_line(key: &str, taken: bool) -> String {
     let call = if taken { "o.rebind" } else { "o.bind" };
-    format!("{call}({}, \"Omadive\", hl.dsp.global(\"omadive:toggle\"))", hypr::lua_string(key))
+    format!("{call}({}, \"Handsfree\", hl.dsp.global(\"handsfree:toggle\"))", hypr::lua_string(key))
 }
 
 fn start_line(program: &str) -> String {
     format!("o.launch_on_start({})", hypr::lua_string(&format!("{program} daemon")))
 }
 
-/// Have Hyprland run omadive in the background, and wait until it answers.
+/// Have Hyprland run handsfree in the background, and wait until it answers.
 pub fn start_running() -> Result<()> {
     if answers() {
         let state = daemon::Line::open(&json!({"cmd": "state"})).and_then(|mut l| l.next());
@@ -130,7 +130,7 @@ pub fn start_running() -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !answers() {
         if Instant::now() > deadline {
-            bail!("omadive didn't start");
+            bail!("handsfree didn't start");
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -142,7 +142,7 @@ pub fn conflict(key: &str) -> Result<(String, Option<String>)> {
     choose(&config::read()?, Some(key), "", true)
 }
 
-/// Move omadive to another shortcut. The caller has settled any conflict.
+/// Move handsfree to another shortcut. The caller has settled any conflict.
 pub fn change_hotkey(key: &str) -> Result<()> {
     let (key, taken) = conflict(key)?;
     // Only our own block changes, and a refusal puts it back, so no backup.
@@ -172,7 +172,7 @@ fn answers() -> bool {
     crate::daemon::socket_path().is_ok_and(|p| UnixStream::connect(p).is_ok())
 }
 
-/// End the omadive that's running in this session, if there is one.
+/// End the handsfree that's running in this session, if there is one.
 pub fn quit_running() {
     let Ok(Ok(mut stream)) = crate::daemon::socket_path().map(UnixStream::connect) else { return };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -193,7 +193,7 @@ pub fn uninstall() -> Result<()> {
         let before = std::fs::read_to_string(&file)?;
         let after = without_block(&before);
         if after != before {
-            println!("Taking omadive out of {}", tilde(&file.to_string_lossy()));
+            println!("Taking handsfree out of {}", tilde(&file.to_string_lossy()));
             edits.push((file, before, after));
         }
     }
@@ -206,12 +206,12 @@ pub fn uninstall() -> Result<()> {
         }
     }
     if edits.is_empty() {
-        println!("omadive isn't in your config.");
+        println!("handsfree isn't in your config.");
     }
     apply(&edits, true)?;
     quit_running();
     plugin::uninstall()?;
-    println!("Your settings are still in {}.", tilde(&config_home().join("omadive").to_string_lossy()));
+    println!("Your settings are still in {}.", tilde(&config_home().join("handsfree").to_string_lossy()));
     if voice::installed() {
         println!("The speech model is still in {}.", tilde(&voice::model_dir().to_string_lossy()));
     }
@@ -219,7 +219,7 @@ pub fn uninstall() -> Result<()> {
 }
 
 const FLAG: &str = "--force-renderer-accessibility";
-const FLAG_NOTE: &str = "# omadive: share page controls, so it can read instead of look";
+const FLAG_NOTE: &str = "# handsfree: share page controls, so it can read instead of look";
 
 /// Flag files of the Chromium browsers on this machine. Their launchers skip
 /// comment lines.
@@ -245,7 +245,7 @@ fn with_flag(text: &str) -> String {
 /// Pick a shortcut. Returns what it replaces, if the user allowed that.
 fn choose(desktop: &Desktop, asked: Option<&str>, current: &str, replace: bool) -> Result<(String, Option<String>)> {
     let user = |key: &str| {
-        desktop.using(key).filter(|b| b.description != "Omadive").map(|b| if b.description.is_empty() { b.source.clone() } else { b.description.clone() })
+        desktop.using(key).filter(|b| b.description != "Handsfree").map(|b| if b.description.is_empty() { b.source.clone() } else { b.description.clone() })
     };
     if let Some(key) = asked {
         let (mods, _) = parse_chord(key).with_context(|| format!("{key:?} isn't a shortcut; write it like \"SUPER + D\""))?;
@@ -261,7 +261,7 @@ fn choose(desktop: &Desktop, asked: Option<&str>, current: &str, replace: bool) 
         return Ok((current.to_string(), None));
     }
     let free = CHORDS.iter().find(|c| user(c).is_none());
-    Ok((free.context("every shortcut omadive would suggest is taken; choose one with --key")?.to_string(), None))
+    Ok((free.context("every shortcut handsfree would suggest is taken; choose one with --key")?.to_string(), None))
 }
 
 /// How Hyprland should start us: by full path, since folders like ~/.cargo/bin
@@ -269,7 +269,7 @@ fn choose(desktop: &Desktop, asked: Option<&str>, current: &str, replace: bool) 
 pub fn program() -> Result<String> {
     let me = std::env::current_exe()?;
     if me.parent().is_some_and(|d| d == Path::new("/usr/bin") || d == Path::new("/usr/local/bin")) {
-        return Ok("omadive".into());
+        return Ok("handsfree".into());
     }
     Ok(format!("'{}'", me.to_string_lossy().replace('\'', "'\\''")))
 }
@@ -337,7 +337,7 @@ fn apply(edits: &[(PathBuf, String, String)], back_up: bool) -> Result<()> {
 /// Through symlinks, since dotfile managers link these files.
 fn write(file: &Path, text: &str) -> Result<()> {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let temp = real.with_extension("omadive-new");
+    let temp = real.with_extension("handsfree-new");
     std::fs::write(&temp, text)?;
     if let Ok(meta) = std::fs::metadata(&real) {
         std::fs::set_permissions(&temp, meta.permissions())?;

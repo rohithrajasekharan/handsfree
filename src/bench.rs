@@ -1,4 +1,4 @@
-//! `omadive bench`: how long each part takes on this machine.
+//! `handsfree bench`: how long each part takes on this machine.
 
 use crate::{
     a11y::A11y,

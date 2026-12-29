@@ -5,7 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Written by omadive; `omadive setup` replaces it.
+// Written by handsfree; `handsfree setup` replaces it.
 BarWidget {
   id: root
   moduleName: "@ID@"
@@ -13,7 +13,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   readonly property string program: "@PROGRAM@"
-  // off, idle, open, listening, working or waiting: omadive writes it to a file.
+  // off, idle, open, listening, working or waiting: handsfree writes it to a file.
   property string mode: "off"
   readonly property bool busy: mode === "listening" || mode === "working"
 
@@ -29,7 +29,7 @@ BarWidget {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   FileView {
-    path: Quickshell.env("XDG_RUNTIME_DIR") + "/omadive-" + Quickshell.env("WAYLAND_DISPLAY") + ".json"
+    path: Quickshell.env("XDG_RUNTIME_DIR") + "/handsfree-" + Quickshell.env("WAYLAND_DISPLAY") + ".json"
     watchChanges: true
     printErrors: false
     onLoaded: root.take(text())

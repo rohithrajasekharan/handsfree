@@ -1,6 +1,6 @@
 //! What this user's requests come out as when they're misheard. The speech
 //! models stay as they are; this is a list of "that meant this", kept only for
-//! requests omadive could work out, and never for anything else that's said.
+//! requests handsfree could work out, and never for anything else that's said.
 
 use crate::{omarchy::config::state_home, sounds::Phrases};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ struct Lessons {
 static LESSONS: LazyLock<RwLock<Lessons>> = LazyLock::new(Default::default);
 
 pub fn path() -> PathBuf {
-    state_home().join("omadive/learned.json")
+    state_home().join("handsfree/learned.json")
 }
 
 impl Lessons {
@@ -115,7 +115,7 @@ fn change(how: impl Fn(&Lessons) -> Lessons) {
         std::fs::rename(fresh, path)
     };
     if let Err(e) = save() {
-        eprintln!("omadive: couldn't remember what it learned: {e}");
+        eprintln!("handsfree: couldn't remember what it learned: {e}");
     }
 }
 
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn learns_and_unlearns() {
-        let l = Lessons::default().teach("Auburn Utah", "open youtube").teach("Open Nomadie", "open omadive");
+        let l = Lessons::default().teach("Auburn Utah", "open youtube").teach("Open Hans fee", "open handsfree");
         assert_eq!(l.find("Auburn Utah."), Some("open youtube"));
         assert_eq!(l.find("Auburn Uta"), Some("open youtube"), "and what's nearly the same");
         assert_eq!(l.find("we drove through Auburn"), None);
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!((l.list.len(), l.find("Auburn Utah")), (2, Some("open notion")), "the latest counts");
         let l = l.forget("Auburn Utah.");
         assert_eq!((l.list.len(), l.find("Auburn Utah")), (1, None));
-        assert_eq!(l.find("open nomadie"), Some("open omadive"));
+        assert_eq!(l.find("open hans fee"), Some("open handsfree"));
         let many = (0..400).fold(l, |l, i| l.teach(&format!("lesson number {i}"), "open youtube"));
         assert_eq!(many.list.len(), MOST);
     }

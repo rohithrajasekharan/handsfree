@@ -1,7 +1,7 @@
-# omadive
+# handsfree
 
 Say or type what you want, and it happens on your Omarchy desktop. Press the
-shortcut, ask, and omadive opens apps, clicks, types, scrolls and points things
+shortcut, ask, and handsfree opens apps, clicks, types, scrolls and points things
 out while you watch. It is one Rust program inspired by OpenAI's Skydive, and
 written for Hyprland and Omarchy only.
 
@@ -16,29 +16,31 @@ written for Hyprland and Omarchy only.
 You need Omarchy with Hyprland's Lua config, and Rust to build it.
 
 ```sh
-cargo install --path .
-omadive setup --dry-run   # shows every line it would write
-omadive setup --voice     # leave out --voice if you only want to type
+git clone https://github.com/rohithrajasekharan/handsfree
+cd handsfree
+cargo install --path .    # the first build takes several minutes and about 3 GB
+handsfree setup --dry-run   # shows every line it would write
+handsfree setup --voice     # leave out --voice if you only want to type
 ```
 
 Setup runs your own Hyprland config files to learn your shortcuts, then picks a
-free one for omadive, SUPER + D if you aren't using it. It never takes over a
+free one for handsfree, SUPER + D if you aren't using it. It never takes over a
 shortcut that's in use unless you name it and add `--replace`. It writes:
 
 | File | What |
 |---|---|
 | `~/.config/hypr/bindings.lua` | the shortcut |
-| `~/.config/hypr/autostart.lua` | starts omadive when you log in |
-| `~/.config/<browser>-flags.conf` | lets omadive read pages in Chromium browsers (`--no-browser` skips this) |
-| `~/.config/omadive/config.toml` | omadive's settings |
-| `~/.config/omarchy/plugins/<you>.omadive/` | the icon for the Omarchy bar, off until you turn it on |
-| `~/.local/share/applications/omadive.desktop` | Omadive in the app launcher |
+| `~/.config/hypr/autostart.lua` | starts handsfree when you log in |
+| `~/.config/<browser>-flags.conf` | lets handsfree read pages in Chromium browsers (`--no-browser` skips this) |
+| `~/.config/handsfree/config.toml` | handsfree's settings |
+| `~/.config/omarchy/plugins/<you>.handsfree/` | the icon for the Omarchy bar, off until you turn it on |
+| `~/.local/share/applications/handsfree.desktop` | Handsfree in the app launcher |
 
 Files that were already there are backed up first, and everything is put back if
-Hyprland reports an error. `omadive uninstall` takes it all out again. Restart
+Hyprland reports an error. `handsfree uninstall` takes it all out again. Restart
 your browser once after setup.
 
-For the model, omadive uses the Claude API if it finds a key or sign-in, and
+For the model, handsfree uses the Claude API if it finds a key or sign-in, and
 your signed-in Claude Code otherwise:
 
 ```sh
@@ -47,19 +49,19 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 
 ## The app
 
-Open **Omadive** from the app launcher, or run `omadive`. Every change is saved
+Open **Handsfree** from the app launcher, or run `handsfree`. Every change is saved
 and used at once.
 
 | Page | What's on it |
 |---|---|
-| General | start and stop omadive, change the shortcut by pressing it, put an icon on the left, center or right of the Omarchy bar, start at login |
+| General | start and stop handsfree, change the shortcut by pressing it, put an icon on the left, center or right of the Omarchy bar, start at login |
 | Model | Claude Code or the Claude API, which model, how hard it works, and a button that times it |
 | Voice | download the speech model, pick a microphone, and a test that shows whether it hears you and not your speakers |
 | Safety | how long it waits for an answer, and the apps it never looks at |
 | Your config | everything it read from your Omarchy and Hyprland files, searchable |
 
 The bar icon is an Omarchy plugin. Click it for the app, right-click to talk or
-type, middle-click to stop. It turns into a microphone while omadive listens,
+type, middle-click to stop. It turns into a microphone while handsfree listens,
 and a question mark when it needs an answer. `omarchy plugin` and `omarchy bar`
 work on it like on any other.
 
@@ -77,13 +79,13 @@ its app.
 
 ## Learning
 
-When a request was misheard but omadive worked out what you meant, or you said or
+When a request was misheard but handsfree worked out what you meant, or you said or
 typed it again, it remembers those words for next time. Saying "no" right after
 makes it forget. In a test with generated voices this got 2 to 3 more requests in
 100 right without the model, so it's a help, not a cure. The speech models
 themselves don't change.
 
-It keeps this in `~/.local/state/omadive/learned.json`, readable only by you:
+It keeps this in `~/.local/state/handsfree/learned.json`, readable only by you:
 only the words of short requests that turned out to open or do something, never
 sound. The Voice page has a switch for it and a button to forget everything.
 
@@ -91,9 +93,9 @@ sound. The Voice page has a switch for it and a button to forget everything.
 
 | | |
 |---|---|
-| Your shortcut | open omadive; press it again to close it, which also stops a run |
+| Your shortcut | open handsfree; press it again to close it, which also stops a run |
 | Escape twice | stop a run, and stay open |
-| Move the mouse | omadive pauses, and goes on when you let go |
+| Move the mouse | handsfree pauses, and goes on when you let go |
 | Click the bar during a run | add or correct something |
 | Click the square, or say "stop" | stop, and stay open |
 | Click the bar between requests | type the next one; click a window to give the keyboard back |
@@ -112,21 +114,21 @@ one", is taken as a correction of the current request. "Stop" ends it and drops
 the ones waiting. "Do that again" repeats the last request.
 
 **Pauses.** "Open…" and a second later "…new tab" is one request. If the rest
-doesn't come within a few seconds, omadive drops it.
+doesn't come within a few seconds, handsfree drops it.
 
 **In the browser** these need no model: new, close, reopen, next and previous
 tab, new window, back, forward, refresh, zoom, and going to well-known sites.
 
-From a terminal: `omadive run "…"`, `omadive toggle`, `omadive stop`,
-`omadive status`.
+From a terminal: `handsfree run "…"`, `handsfree toggle`, `handsfree stop`,
+`handsfree status`.
 
 ### See your config
 
-`omadive config` prints what omadive read: your shortcuts and the file and line
+`handsfree config` prints what handsfree read: your shortcuts and the file and line
 each comes from, theme, monitors, default apps, Hyprland options, and anything
-in the files that isn't active. `omadive config workspace` filters it, `--json`
+in the files that isn't active. `handsfree config workspace` filters it, `--json`
 is for scripts, and `--bar` shows it on screen, as does Ctrl + , in the bar.
-omadive reads your config again whenever Hyprland reloads it.
+handsfree reads your config again whenever Hyprland reloads it.
 
 ## Why it's quick
 
@@ -163,7 +165,7 @@ Hyprland (the config read is from a real Omarchy setup):
 | "what is the heading of this page?" | 1.2 s |
 | "add product 3 to the basket" | 1.5 to 3.4 s |
 
-Run `omadive bench` for your own numbers, and `omadive bench --model` to include
+Run `handsfree bench` for your own numbers, and `handsfree bench --model` to include
 the model. The model is by far the slowest part.
 
 **Compared with Skydive:** it hasn't been measured side by side. Skydive runs
@@ -192,7 +194,7 @@ its own earlier tools, not times that could be compared with these.
 
 ## Settings
 
-The app writes `~/.config/omadive/config.toml`, and you can edit it yourself:
+The app writes `~/.config/handsfree/config.toml`, and you can edit it yourself:
 
 ```toml
 [model]
@@ -215,7 +217,7 @@ learn = true               # remember what misheard requests meant
 ```
 
 **Microphone level.** Many laptops come with every microphone gain at its
-maximum, which buries speech in noise. While omadive listens it turns such a
+maximum, which buries speech in noise. While handsfree listens it turns such a
 microphone down until speech is clear, and puts your level back when it stops,
 or when it next starts if it was killed. It never goes above your level. Other
 programs recording at that moment hear the lower level too.
@@ -224,19 +226,19 @@ programs recording at that moment hear the lower level too.
 echo canceller takes that out before anything is recognised, so a video can't
 give orders. Talking over a loud one still costs a word here and there. It
 follows your default output; sound from a second output, a TV or a phone in the
-room is heard like anyone else in it. If the canceller can't run, omadive ignores
+room is heard like anyone else in it. If the canceller can't run, handsfree ignores
 speech while anything is playing.
 
 **Bluetooth headsets.** They can play music well or be a microphone, not both.
-So omadive listens through one only while nothing plays on it. When something
+So handsfree listens through one only while nothing plays on it. When something
 does, or you ask for something with sound, it puts the headset back to music and
 listens through the computer's own microphone until eight seconds after the sound
 stops. If you start a video by hand, its first second may still sound like a call.
 A headset takes a second or two to change over. The computer's microphone listens
-until it's ready, so you can talk at once. Without another microphone omadive
+until it's ready, so you can talk at once. Without another microphone handsfree
 has to stay with the headset's.
 
-**When something goes wrong.** `~/.local/state/omadive/log` lists what happened
+**When something goes wrong.** `~/.local/state/handsfree/log` lists what happened
 and when: which microphone was used, that something was heard, how a request
 ended. It never holds what you said or typed.
 
@@ -264,9 +266,15 @@ together, and checks them against known checksums:
 - NVIDIA's [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m)
   (CC-BY-4.0) hears everything you say, in about a tenth of a second.
 - [Parakeet TDT 0.6B redux](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-redux-int4)
-  (CC-BY-4.0) is asked when the first one's words are nothing omadive knows. It's
+  (CC-BY-4.0) is asked when the first one's words are nothing handsfree knows. It's
   better at names. If that doesn't settle it, Claude gets both versions.
 
 [Silero](https://github.com/snakers4/silero-vad) (MIT) tells speech from silence.
 Both models stay in memory while you use voice and for ten minutes after, about
 650 MB together.
+
+## License
+
+[MIT](LICENSE). The speech models are downloaded separately and keep their own
+licenses, named above. Handsfree is an independent project, not affiliated with
+Omarchy, OpenAI or Anthropic.

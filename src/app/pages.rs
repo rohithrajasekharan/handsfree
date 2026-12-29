@@ -86,24 +86,24 @@ impl App {
     }
 
     fn general(&mut self, ui: &mut Ui, look: &Look) {
-        w::title(ui, look, "Omadive");
+        w::title(ui, look, "Handsfree");
         let running = self.around.state.is_some();
         let (name, detail) = match self.around.state.as_deref() {
             None if self.settings.hotkey.is_empty() => (
                 "Not set up yet",
-                "Setup picks a free shortcut, starts omadive when you log in, and lets it read web pages in your browser. Each file it changes is backed up first.",
+                "Setup picks a free shortcut, starts handsfree when you log in, and lets it read web pages in your browser. Each file it changes is backed up first.",
             ),
             None => ("Not running", "Nothing listens for your shortcut until it's started."),
             Some("listening") => ("Listening", "Say what you want done."),
             Some("working") => ("Working on it", "Your shortcut stops it and closes it. Escape twice only stops it."),
-            Some("waiting") => ("Waiting for your answer", "Look at the omadive bar."),
+            Some("waiting") => ("Waiting for your answer", "Look at the handsfree bar."),
             Some(_) => ("Ready", "Say or type what you want, and it happens on your desktop."),
         };
         w::row(ui, look, name, detail, |ui| {
             if self.settings.hotkey.is_empty() && !running {
                 if w::button(ui, look, "Set up", Kind::Main) {
                     self.work("Setting up…", || {
-                        setup::run(setup::Options { key: None, replace: false, dry_run: false, voice: false, browser: true }).map(|_| "Omadive is ready")
+                        setup::run(setup::Options { key: None, replace: false, dry_run: false, voice: false, browser: true }).map(|_| "Handsfree is ready")
                     });
                 }
             } else if !running {
@@ -127,8 +127,8 @@ impl App {
         let keys = if self.settings.hotkey.is_empty() { "None yet".into() } else { panel::pretty(&self.settings.hotkey) };
         let detail = match (&self.chord, running) {
             (Chord::Recording, _) => "Press the new keys now. Esc cancels.",
-            (_, false) => "Start omadive to change it.",
-            _ => "Opens omadive, and it stays open until you press it again.",
+            (_, false) => "Start handsfree to change it.",
+            _ => "Opens handsfree, and it stays open until you press it again.",
         };
         w::row(ui, look, &keys, detail, |ui| {
             let recording = matches!(self.chord, Chord::Recording);
@@ -143,10 +143,10 @@ impl App {
             ui.add_space(10.0);
             w::card(ui, look, look.accent, |ui| {
                 w::text(ui, look, &format!("{keys} is already used for “{what}”."));
-                w::small(ui, look.muted, "If omadive takes it, that stops working until you give it other keys in Hyprland.");
+                w::small(ui, look.muted, "If handsfree takes it, that stops working until you give it other keys in Hyprland.");
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if w::button(ui, look, "Use it for omadive", Kind::Main) {
+                    if w::button(ui, look, "Use it for handsfree", Kind::Main) {
                         self.use_chord(keys);
                     }
                     if w::button(ui, look, "Try other keys", Kind::Plain) {
@@ -178,7 +178,7 @@ impl App {
 
         w::group(ui, look, "While it works");
         let mut changed = false;
-        w::row(ui, look, "Where omadive's own bar sits", "", |ui| {
+        w::row(ui, look, "Where handsfree's own bar sits", "", |ui| {
             changed |= w::choice(ui, look, "Position", &mut self.settings.ui.position, &[(Position::Top, "Top"), (Position::Bottom, "Bottom")]);
         });
         w::row(ui, look, "Pointer", "How it moves to what it clicks. Instant is quickest.", |ui| {
@@ -276,7 +276,7 @@ impl App {
         if !self.around.voice {
             ui.add_space(16.0);
             w::card(ui, look, look.accent, |ui| {
-                w::text(ui, look, "Talking to omadive needs speech models.");
+                w::text(ui, look, "Talking to handsfree needs speech models.");
                 w::small(ui, look.muted, "A 290 MB download, once. Until then you can type.");
                 ui.add_space(6.0);
                 if self.working.is_some() {
@@ -288,7 +288,7 @@ impl App {
                     self.work("Downloading the speech models…", || {
                         voice::install()?;
                         reload()?;
-                        Ok("You can talk to omadive now")
+                        Ok("You can talk to handsfree now")
                     });
                 }
             });
@@ -303,7 +303,7 @@ impl App {
         let detail = match &used {
             None => "This computer has no microphone.",
             Some(_) if gone => "The one you chose isn't connected, so the system's is used.",
-            Some(m) if m.name.starts_with("bluez") => "Needs a second or two to start. While something plays, omadive listens through the computer's own microphone instead, so the sound stays good.",
+            Some(m) if m.name.starts_with("bluez") => "Needs a second or two to start. While something plays, handsfree listens through the computer's own microphone instead, so the sound stays good.",
             Some(_) => "",
         };
         let default = mics.iter().find(|m| m.default).map_or("System default".to_string(), |m| format!("System default: {}", m.label));
@@ -323,7 +323,7 @@ impl App {
             });
         });
         if let Some(m) = used.filter(|m| m.muted) {
-            w::row(ui, look, &format!("{} is muted", m.label), "Omadive can't hear anything until it's on.", |ui| {
+            w::row(ui, look, &format!("{} is muted", m.label), "Handsfree can't hear anything until it's on.", |ui| {
                 if w::button(ui, look, "Unmute", Kind::Main) {
                     self.work("Unmuting…", move || mic::unmute(&m.name).map(|_| ""));
                 }
@@ -333,7 +333,7 @@ impl App {
             ui,
             look,
             "Set the level for me",
-            "If the microphone is turned up so far that noise drowns speech, omadive turns it down while it listens and puts your level back afterwards.",
+            "If the microphone is turned up so far that noise drowns speech, handsfree turns it down while it listens and puts your level back afterwards.",
             |ui| changed |= w::switch(ui, look, "Set the level for me", &mut self.settings.voice.auto_level),
         );
 
@@ -342,7 +342,7 @@ impl App {
             ui,
             look,
             "Learn how it mishears you",
-            "When it works out what you meant, or you say it again, omadive remembers which words that was. Only for things it can open or do for you, and only on this computer.",
+            "When it works out what you meant, or you say it again, handsfree remembers which words that was. Only for things it can open or do for you, and only on this computer.",
             |ui| changed |= w::switch(ui, look, "Learn how it mishears you", &mut self.settings.voice.learn),
         );
         let learned = crate::learn::count();
@@ -362,11 +362,11 @@ impl App {
         let on = self.listening.line.is_some();
         let running = self.around.state.is_some();
         let detail = if !running {
-            "Start omadive on the General page first."
+            "Start handsfree on the General page first."
         } else if on {
             "Say something. Nothing is carried out."
         } else {
-            "See whether omadive hears you, and not your speakers."
+            "See whether handsfree hears you, and not your speakers."
         };
         w::row(ui, look, if on { "Listening" } else { "Test the microphone" }, detail, |ui| {
             ui.add_enabled_ui(running, |ui| {
@@ -405,7 +405,7 @@ impl App {
 
     fn safety(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Safety");
-        w::small(ui, look.muted, "Omadive asks before it sends, buys, deletes or installs something, or runs a command that may change something. Press Enter or Escape, or say yes or no. Commands that only look, like ls, run at once. It never types passwords.");
+        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, or runs a command that may change something. Press Enter or Escape, or say yes or no. Commands that only look, like ls, run at once. It never types passwords.");
         let mut changed = false;
 
         w::group(ui, look, "Asking first");
@@ -459,7 +459,7 @@ impl App {
 
     fn your_config(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Your config");
-        w::small(ui, look.muted, "What omadive read from your Omarchy and Hyprland files. It uses these shortcuts and apps when you ask for something.");
+        w::small(ui, look.muted, "What handsfree read from your Omarchy and Hyprland files. It uses these shortcuts and apps when you ask for something.");
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             // The button's width, its gap, and the field's own margins.

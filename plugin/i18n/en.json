@@ -1,8 +1,8 @@
 {
-  "tooltip.off": "Omadive isn't running · Click to open",
-  "tooltip.idle": "Omadive · Right-click to ask",
-  "tooltip.open": "Omadive · Right-click to close",
-  "tooltip.listening": "Omadive is listening · Right-click to close",
-  "tooltip.working": "Omadive is working · Right-click to close",
-  "tooltip.waiting": "Omadive needs an answer"
+  "tooltip.off": "Handsfree isn't running · Click to open",
+  "tooltip.idle": "Handsfree · Right-click to ask",
+  "tooltip.open": "Handsfree · Right-click to close",
+  "tooltip.listening": "Handsfree is listening · Right-click to close",
+  "tooltip.working": "Handsfree is working · Right-click to close",
+  "tooltip.waiting": "Handsfree needs an answer"
 }

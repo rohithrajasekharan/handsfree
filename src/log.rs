@@ -1,4 +1,4 @@
-//! A short diary of what omadive did, for finding out why something went wrong.
+//! A short diary of what handsfree did, for finding out why something went wrong.
 //! Never what was said or typed, only that something was.
 
 use crate::omarchy::config::state_home;
@@ -12,7 +12,7 @@ use std::{
 const LIMIT: u64 = 200_000;
 
 pub fn path() -> PathBuf {
-    state_home().join("omadive/log")
+    state_home().join("handsfree/log")
 }
 
 pub fn note(text: &str) {

@@ -1,4 +1,4 @@
-//! omadive's own settings: `~/.config/omadive/config.toml`.
+//! handsfree's own settings: `~/.config/handsfree/config.toml`.
 
 use crate::omarchy::config::config_home;
 use anyhow::{Context, Result};
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 #[serde(default, deny_unknown_fields)]
 #[derive(Default)]
 pub struct Settings {
-    /// The shortcut `omadive setup` wrote into your Hyprland config.
+    /// The shortcut `handsfree setup` wrote into your Hyprland config.
     pub hotkey: String,
     pub model: Model,
     pub ui: Ui,
@@ -86,7 +86,7 @@ pub struct Privacy {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Voice {
-    /// Listen as soon as omadive opens.
+    /// Listen as soon as handsfree opens.
     pub listen_on_open: bool,
     /// PipeWire source to record from; empty follows the system default.
     pub microphone: String,
@@ -129,7 +129,7 @@ impl Default for Voice {
 }
 
 pub fn path() -> PathBuf {
-    config_home().join("omadive/config.toml")
+    config_home().join("handsfree/config.toml")
 }
 
 impl Settings {
@@ -145,7 +145,7 @@ impl Settings {
     pub fn save(&self) -> Result<()> {
         let path = path();
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let text = format!("# omadive settings. `omadive config` shows what's in effect.\n\n{}", toml::to_string_pretty(self)?);
+        let text = format!("# handsfree settings. `handsfree config` shows what's in effect.\n\n{}", toml::to_string_pretty(self)?);
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))
     }
 

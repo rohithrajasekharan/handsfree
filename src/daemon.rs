@@ -32,7 +32,7 @@ pub fn socket_path() -> Result<PathBuf> {
     // One per compositor, so a nested session doesn't take over the real one.
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".into());
     let display = display.rsplit('/').next().unwrap_or("wayland-1").to_string();
-    Ok(dir.join(format!("omadive-{display}.sock")))
+    Ok(dir.join(format!("handsfree-{display}.sock")))
 }
 
 pub fn read_reflex() -> Result<Reflex> {
@@ -89,7 +89,7 @@ struct Daemon {
     /// Someone waiting for the next keys pressed to use as a shortcut.
     recorder: Option<mpsc::UnboundedSender<Value>>,
     state: &'static str,
-    /// When the apps omadive knows were last added to.
+    /// When the apps handsfree knows were last added to.
     apps: Option<SystemTime>,
 }
 
@@ -117,13 +117,13 @@ type Ask = (Value, mpsc::UnboundedSender<Value>);
 pub async fn main() -> Result<()> {
     let socket = socket_path()?;
     if UnixStream::connect(&socket).await.is_ok() {
-        bail!("omadive is already running");
+        bail!("handsfree is already running");
     }
     let settings = Settings::load()?;
     learn::load(settings.voice.learn);
     // Chromium and Electron apps only publish their controls once this is on.
     if let Err(e) = A11y::enable().await {
-        eprintln!("omadive: {e:#}. Apps will be read from pictures instead");
+        eprintln!("handsfree: {e:#}. Apps will be read from pictures instead");
     }
     let apps_seen = apps::changed();
     let reflex = read_reflex()?;
@@ -165,7 +165,7 @@ pub async fn main() -> Result<()> {
         state: "",
         apps: apps_seen,
     };
-    log::note(concat!("omadive ", env!("CARGO_PKG_VERSION"), " started"));
+    log::note(concat!("handsfree ", env!("CARGO_PKG_VERSION"), " started"));
     tokio::task::block_in_place(mic::recover);
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut slow = tokio::time::interval(Duration::from_secs(60));
@@ -264,16 +264,16 @@ pub fn is_filler(text: &str) -> bool {
     })
 }
 
-/// Escape only belongs to omadive while a run is going, and even then the app
+/// Escape only belongs to handsfree while a run is going, and even then the app
 /// in front still gets it.
 fn escape_bind(on: bool) {
     let code = if on {
-        r#"if not omadive_escape then omadive_escape = hl.bind("ESCAPE", hl.dsp.global("omadive:escape"), { non_consuming = true }) end"#
+        r#"if not handsfree_escape then handsfree_escape = hl.bind("ESCAPE", hl.dsp.global("handsfree:escape"), { non_consuming = true }) end"#
     } else {
-        "if omadive_escape then omadive_escape:remove() omadive_escape = nil end"
+        "if handsfree_escape then handsfree_escape:remove() handsfree_escape = nil end"
     };
     if let Err(e) = hypr::eval(code) {
-        eprintln!("omadive: Escape can't stop runs here: {e:#}");
+        eprintln!("handsfree: Escape can't stop runs here: {e:#}");
     }
 }
 
@@ -887,7 +887,7 @@ impl Daemon {
         }
         match &result {
             Ok(Finish::Done(_)) => log::note("request done"),
-            Ok(Finish::Nothing) => log::note("nothing done: it wasn't understood, or not meant for omadive"),
+            Ok(Finish::Nothing) => log::note("nothing done: it wasn't understood, or not meant for handsfree"),
             Ok(Finish::Stopped) => log::note("request stopped"),
             Err(e) => log::note(&format!("request failed: {e:#}")),
         }
@@ -1032,7 +1032,7 @@ impl Daemon {
                 if !voice::installed() {
                     json!({"ok": false, "text": "the speech model isn't installed yet"})
                 } else if self.run.is_some() || self.open {
-                    json!({"ok": false, "text": "omadive is open and already listening. Close it first"})
+                    json!({"ok": false, "text": "handsfree is open and already listening. Close it first"})
                 } else {
                     self.tester = Some(reply);
                     self.listen(true);
@@ -1041,7 +1041,7 @@ impl Daemon {
             }
             Some("record") => {
                 if self.run.is_some() {
-                    json!({"ok": false, "text": "omadive is busy"})
+                    json!({"ok": false, "text": "handsfree is busy"})
                 } else {
                     self.show();
                     self.listen(false);
@@ -1064,7 +1064,7 @@ impl Daemon {
                     config::tilde(&path().to_string_lossy()) + if settings.hotkey.is_empty() { " (no shortcut set up yet)" } else { "" },
                 ))
             }
-            Some("run") if self.run.is_some() => json!({"ok": false, "text": "omadive is already busy; `omadive stop` ends that first"}),
+            Some("run") if self.run.is_some() => json!({"ok": false, "text": "handsfree is already busy; `handsfree stop` ends that first"}),
             Some("run") => {
                 let (tx, rx) = oneshot::channel();
                 self.submit(Input::Text(ask["text"].as_str().unwrap_or("").into()), Some(tx)).await;
@@ -1118,21 +1118,21 @@ async fn serve(stream: UnixStream, asks: mpsc::UnboundedSender<Ask>) {
 
 /// Send one command to the running daemon.
 pub async fn ask(message: Value) -> Result<String> {
-    let mut stream = UnixStream::connect(socket_path()?).await.context("omadive isn't running; start it with `omadive daemon`")?;
+    let mut stream = UnixStream::connect(socket_path()?).await.context("handsfree isn't running; start it with `handsfree daemon`")?;
     stream.write_all(format!("{message}\n").as_bytes()).await?;
-    let line = BufReader::new(stream).lines().next_line().await?.context("omadive stopped before answering")?;
+    let line = BufReader::new(stream).lines().next_line().await?.context("handsfree stopped before answering")?;
     let answer: Value = serde_json::from_str(&line)?;
     let text = answer["text"].as_str().unwrap_or("").to_string();
     if answer["ok"] == true { Ok(text) } else { bail!("{text}") }
 }
 
-/// Talk to the running omadive without async, for setup and the app.
+/// Talk to the running handsfree without async, for setup and the app.
 pub struct Line(std::io::BufReader<std::os::unix::net::UnixStream>);
 
 impl Line {
     pub fn open(message: &Value) -> Result<Self> {
         use std::io::Write;
-        let mut stream = std::os::unix::net::UnixStream::connect(socket_path()?).context("omadive isn't running")?;
+        let mut stream = std::os::unix::net::UnixStream::connect(socket_path()?).context("handsfree isn't running")?;
         stream.write_all(format!("{message}\n").as_bytes())?;
         Ok(Self(std::io::BufReader::new(stream)))
     }
@@ -1145,7 +1145,7 @@ impl Line {
             return Ok(None);
         }
         let answer: Value = serde_json::from_str(&line)?;
-        if answer["ok"] == true { Ok(Some(answer)) } else { bail!("{}", answer["text"].as_str().unwrap_or("omadive couldn't do that")) }
+        if answer["ok"] == true { Ok(Some(answer)) } else { bail!("{}", answer["text"].as_str().unwrap_or("handsfree couldn't do that")) }
     }
 
     /// Cuts `next` short from another thread.

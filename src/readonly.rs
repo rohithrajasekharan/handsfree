@@ -172,7 +172,7 @@ mod tests {
             "find . -name '*.rs' -type f",
             "find . -size +10M",
             "find ~/.config -maxdepth 1 2>/dev/null",
-            "journalctl --user -u omadive -n 50 2>&1 | tail",
+            "journalctl --user -u handsfree -n 50 2>&1 | tail",
             "systemctl --user status pipewire",
             "pacman -Qi firefox",
             "yay -Ss brave",

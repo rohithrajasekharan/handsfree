@@ -318,7 +318,7 @@ fn rotate(w: u32, h: u32, src: Vec<u8>, transform: i32) -> (u32, u32, Vec<u8>) {
 
 fn allocate(shm: &WlShm, shape: (Format, u32, u32, u32), qh: &QueueHandle<State>) -> Result<Buffer> {
     let (format, w, h, stride) = shape;
-    let file = crate::hands::memfd("omadive-capture")?;
+    let file = crate::hands::memfd("handsfree-capture")?;
     file.set_len((stride * h) as u64)?;
     let map = unsafe { MmapMut::map_mut(&file)? };
     let pool = shm.create_pool(file.as_fd(), (stride * h) as i32, qh, ());

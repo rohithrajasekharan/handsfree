@@ -3,7 +3,7 @@
 //! A microphone also picks up whatever the speakers play, so a video could give
 //! orders. PipeWire comes with the echo canceller browsers use for calls: it
 //! compares the microphone with what is being played and takes that out. It runs
-//! as a process of its own while omadive listens, and only omadive uses it.
+//! as a process of its own while handsfree listens, and only handsfree uses it.
 
 use anyhow::{Context, Result};
 use std::{
@@ -13,7 +13,7 @@ use std::{
 
 /// What to record from. Not an ordinary source, so it never shows up in sound
 /// settings or becomes anyone's default microphone.
-pub const TARGET: &str = "omadive.voice";
+pub const TARGET: &str = "handsfree.voice";
 
 const CONF: &str = r#"
 context.properties = { log.level = 1 }
@@ -39,10 +39,10 @@ context.modules = [
       webrtc.noise_suppression = false
       webrtc.high_pass_filter = true
     }
-    capture.props = { node.name = omadive.microphone target.object = @MIC@ node.passive = true audio.channels = 1 audio.position = [ MONO ] }
+    capture.props = { node.name = handsfree.microphone target.object = @MIC@ node.passive = true audio.channels = 1 audio.position = [ MONO ] }
     # Without a target it follows the user's default speakers.
-    sink.props = { node.name = omadive.speakers node.passive = true audio.channels = 1 audio.position = [ MONO ] }
-    source.props = { node.name = @TARGET@ node.description = "Omadive" media.class = "Audio/Source/Internal" }
+    sink.props = { node.name = handsfree.speakers node.passive = true audio.channels = 1 audio.position = [ MONO ] }
+    source.props = { node.name = @TARGET@ node.description = "Handsfree" media.class = "Audio/Source/Internal" }
   } }
 ]
 "#;
@@ -51,7 +51,7 @@ fn conf(microphone: &str) -> String {
     CONF.replace("@MIC@", &serde_json::Value::from(microphone).to_string()).replace("@TARGET@", TARGET)
 }
 
-/// Have a command end when omadive does, even if that is killed. It goes by the
+/// Have a command end when handsfree does, even if that is killed. It goes by the
 /// thread that starts it, which has to live as long as the command should.
 pub fn tied(command: &mut Command) -> &mut Command {
     // Safe: prctl is all that happens between fork and exec.
