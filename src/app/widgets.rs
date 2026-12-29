@@ -266,7 +266,7 @@ pub fn option(ui: &mut Ui, look: &Look, name: &str, detail: &str, aside: &str, s
     let wide = ui.available_width();
     let side = ui.painter().layout_no_wrap(aside.into(), font(SMALL), look.muted);
     let words = ui.painter().layout(detail.into(), font(SMALL), look.muted, (wide - 60.0 - side.size().x).max(80.0));
-    let height = 38.0 + words.size().y;
+    let height = if detail.is_empty() { 40.0 } else { 38.0 + words.size().y };
     let (rect, response) = ui.allocate_exact_size(vec2(wide, height), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, format!("{name}. {detail}")));

@@ -5,7 +5,7 @@
 //! about to, it lets go and puts the headset back to music itself, as the sound
 //! system would only do so four seconds later.
 
-use crate::echo::tied;
+use crate::{echo::tied, mic::ask};
 use regex::Regex;
 use serde_json::Value;
 use std::{
@@ -37,7 +37,7 @@ pub fn is_about_sound(text: &str) -> bool {
 }
 
 fn json(program: &str, args: &[&str]) -> Option<Value> {
-    serde_json::from_slice(&Command::new(program).args(args).output().ok()?.stdout).ok()
+    serde_json::from_slice(&ask(program, args).ok()?.stdout).ok()
 }
 
 /// The speakers and headphones that apps are playing sound on.
@@ -139,8 +139,10 @@ impl Drop for Music {
             if !self.in_use() {
                 // Not saved: it's how things were, not a new choice.
                 let profile = format!("{{ index: {}, save: false }}", self.profile);
-                let _ = Command::new("pw-cli").args(["set-param", &self.device.to_string(), "Profile", &profile]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-                return crate::log::note("headset back to music");
+                return crate::log::note(match ask("pw-cli", &["set-param", &self.device.to_string(), "Profile", &profile]) {
+                    Ok(_) => "headset back to music",
+                    Err(_) => "the sound system didn't answer when the headset went back to music",
+                });
             }
             std::thread::sleep(Duration::from_millis(40));
         }

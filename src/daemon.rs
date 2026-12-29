@@ -5,7 +5,7 @@ use crate::{
     agent::{Agent, Control, Drive, Finish, Input, Screen, best_answer, spoken_yes},
     guard, hypr, learn, log, mic,
     omarchy::{apps, config, theme},
-    panel,
+    panel, providers,
     reflex::{self, Do, Reflex},
     settings::{Settings, path},
     sounds,
@@ -972,7 +972,8 @@ impl Daemon {
                 let d = &reflex.desktop;
                 let said = format!("Read {} shortcuts from {} files in {:.0} ms.", d.binds.len(), d.files.len(), d.read_in.as_secs_f64() * 1000.0);
                 let position = settings.ui.position;
-                let changed = *self.agent.settings.read().unwrap() != settings;
+                let new_key = tokio::task::block_in_place(providers::recheck_keys);
+                let changed = *self.agent.settings.read().unwrap() != settings || new_key;
                 learn::load(settings.voice.learn);
                 *self.agent.settings.write().unwrap() = settings;
                 if let Err(e) = self.agent.adopt(reflex) {
@@ -1135,6 +1136,12 @@ impl Line {
         let mut stream = std::os::unix::net::UnixStream::connect(socket_path()?).context("handsfree isn't running")?;
         stream.write_all(format!("{message}\n").as_bytes())?;
         Ok(Self(std::io::BufReader::new(stream)))
+    }
+
+    /// For questions that take no time, so a stuck handsfree can't hold up who asks.
+    pub fn at_once(self) -> Result<Self> {
+        self.0.get_ref().set_read_timeout(Some(Duration::from_secs(4)))?;
+        Ok(self)
     }
 
     /// The next answer; None once there will be no more.

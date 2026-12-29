@@ -12,8 +12,8 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
-    io::{Read, Write},
-    os::unix::net::UnixStream,
+    io::Write,
+    os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -119,7 +119,7 @@ fn start_line(program: &str) -> String {
 /// Have Hyprland run handsfree in the background, and wait until it answers.
 pub fn start_running() -> Result<()> {
     if answers() {
-        let state = daemon::Line::open(&json!({"cmd": "state"})).and_then(|mut l| l.next());
+        let state = daemon::Line::open(&json!({"cmd": "state"})).and_then(daemon::Line::at_once).and_then(|mut l| l.next());
         if matches!(state, Ok(Some(s)) if s["version"] == env!("CARGO_PKG_VERSION")) {
             return Ok(());
         }
@@ -175,12 +175,22 @@ fn answers() -> bool {
 /// End the handsfree that's running in this session, if there is one.
 pub fn quit_running() {
     let Ok(Ok(mut stream)) = crate::daemon::socket_path().map(UnixStream::connect) else { return };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    if stream.write_all(b"{\"cmd\":\"quit\"}\n").is_ok() {
-        let _ = stream.read(&mut [0; 64]);
-    }
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while answers() && Instant::now() < deadline {
+    let mut who = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // Safe: `who` is as large as `size` says, and outlives the call.
+    unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut who).cast(), &mut size) };
+    let running = || who.pid > 0 && std::fs::read_to_string(format!("/proc/{}/comm", who.pid)).is_ok_and(|name| name.trim() == "handsfree");
+    let _ = stream.write_all(b"{\"cmd\":\"quit\"}\n");
+    // It puts the microphone and headset back first, and gives up on that after a while.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running() {
+        if Instant::now() > deadline {
+            // Stuck. The next one puts back what it couldn't.
+            // Safe: it's still the same program, as checked just now.
+            unsafe { libc::kill(who.pid, libc::SIGKILL) };
+            std::thread::sleep(Duration::from_millis(100));
+            break;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }

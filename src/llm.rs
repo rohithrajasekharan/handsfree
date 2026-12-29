@@ -1,11 +1,16 @@
-//! Streams the model's answer: straight from the Claude API when there are
-//! credentials, otherwise through the signed-in Claude Code command, kept
-//! running so only the first request pays for starting it.
+//! Streams the model's answer. Claude's comes straight from its API when there
+//! are credentials, otherwise through the signed-in Claude Code command, kept
+//! running so only the first request pays for starting it. Everyone else is in
+//! `open`.
 //!
-//! Either way the conversation only ever grows. Claude ties its thinking to the
+//! In every case the conversation only ever grows. Claude ties its thinking to the
 //! exact history before it, and an unchanged prefix is also what gets cached.
 
-use crate::settings::{self, Provider};
+use crate::{
+    open::Open,
+    providers,
+    settings::{self, Provider},
+};
 use anthropic::{
     Client,
     streaming::MessageStream,
@@ -36,6 +41,7 @@ pub struct Llm {
 enum Backend {
     Api(Box<Api>),
     ClaudeCode(Box<ClaudeCode>),
+    Open(Box<Open>),
 }
 
 struct Api {
@@ -57,34 +63,48 @@ struct ClaudeCode {
     requests: u32,
 }
 
-/// Models to offer, with what sets them apart. Any other name can be typed in.
-pub const MODELS: [(&str, &str, &str); 4] = [
-    ("claude-opus-5-6", "Opus 5.6", "The default"),
-    ("claude-sonnet-5-6", "Sonnet 5.6", "Half the price of Opus through the API"),
-    ("claude-haiku-5-5", "Haiku 5.5", "The smallest, and by far the cheapest"),
-    ("claude-fable-5-2", "Fable 5.2", "The most capable, at twice the price of Opus through the API"),
-];
-
 /// Models the API can hand to another one when they decline a request.
 const FALL_BACK: [&str; 7] =
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"];
 
 /// Which way requests will go, and why, for `handsfree config`.
 pub fn choose(settings: &settings::Model) -> Result<(Provider, String)> {
-    let api = api_credentials();
+    let provider = settings.provider;
+    if !matches!(provider, Provider::Auto | Provider::ClaudeApi | Provider::ClaudeCode) {
+        return elsewhere(settings);
+    }
+    let saved = || (provider == Provider::ClaudeApi).then(|| providers::key(provider)).flatten().map(|k| k.from());
+    let api = api_credentials().or_else(saved);
     let cli = claude_command();
-    match (settings.provider, api, cli) {
-        (Provider::Auto | Provider::Api, Some(found), _) => Ok((Provider::Api, format!("Claude API, {found}"))),
+    match (provider, api, cli) {
+        (Provider::Auto | Provider::ClaudeApi, Some(found), _) => Ok((Provider::ClaudeApi, format!("Claude API, {found}"))),
         (Provider::Auto | Provider::ClaudeCode, _, Some(path)) => Ok((Provider::ClaudeCode, format!("Claude Code at {}", crate::omarchy::config::tilde(&path.to_string_lossy())))),
-        (Provider::Api, None, _) => bail!("no Claude API credentials found: run `ant auth login`, or set ANTHROPIC_API_KEY in ~/.config/uwsm/env.d"),
+        (Provider::ClaudeApi, None, _) => bail!("no Claude API credentials found: run `ant auth login`, or save a key on the Model page"),
         (Provider::ClaudeCode, _, None) => bail!("the `claude` command isn't installed"),
-        (Provider::Auto, None, None) => {
-            bail!("no model to talk to: install Claude Code and sign in with `claude`, or run `ant auth login` for the Claude API")
-        }
+        _ => bail!("no model to talk to: sign in to Claude Code with `claude`, or choose another provider on the Model page of `handsfree`"),
     }
 }
 
-fn api_credentials() -> Option<&'static str> {
+/// The same for everyone but Claude.
+fn elsewhere(settings: &settings::Model) -> Result<(Provider, String)> {
+    let provider = settings.provider;
+    let about = providers::about(provider);
+    let address = providers::address(settings)?;
+    let key = providers::key(provider);
+    let how = match (&key, provider) {
+        (Some(key), Provider::Custom) => format!("{address}, {}", key.from()),
+        (None, Provider::Custom | Provider::Local) => address,
+        (Some(key), _) => format!("{}, {}", about.name, key.from()),
+        (None, _) => bail!("no key for {} yet: save one on the Model page, or set {} in ~/.config/uwsm/env.d", about.name, about.env[0]),
+    };
+    if settings.name.is_empty() {
+        bail!("no model chosen yet: pick one on the Model page of `handsfree`");
+    }
+    Ok((provider, how))
+}
+
+/// A sign-in or key for the Claude API outside our own keyring entry.
+pub fn api_credentials() -> Option<&'static str> {
     for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
         if std::env::var(name).is_ok_and(|v| !v.trim().is_empty()) {
             return Some(name);
@@ -108,9 +128,16 @@ fn claude_command() -> Option<PathBuf> {
 
 impl Llm {
     pub fn start(settings: &settings::Model, system: String) -> Result<Self> {
+        if providers::key_known(settings.provider) && providers::key(settings.provider).is_none() {
+            // Saved since, or the keyring was locked.
+            providers::recheck_keys();
+        }
         let backend = match choose(settings)?.0 {
-            Provider::Api => Backend::Api(Box::new(Api {
-                client: Client::from_env()?,
+            Provider::ClaudeApi => Backend::Api(Box::new(Api {
+                client: match providers::key(settings.provider) {
+                    Some(key) if api_credentials().is_none() => Client::new(key.value())?,
+                    _ => Client::from_env()?,
+                },
                 model: settings.name.clone(),
                 effort: settings.effort.clone(),
                 system,
@@ -118,7 +145,12 @@ impl Llm {
                 stream: None,
                 said: String::new(),
             })),
-            _ => Backend::ClaudeCode(Box::new(ClaudeCode::spawn(settings, &system)?)),
+            Provider::ClaudeCode => Backend::ClaudeCode(Box::new(ClaudeCode::spawn(settings, &system)?)),
+            _ => {
+                let open = Open::new(settings, system)?;
+                open.connect();
+                Backend::Open(Box::new(open))
+            }
         };
         Ok(Self { backend, turns: 0 })
     }
@@ -128,6 +160,7 @@ impl Llm {
         match &mut self.backend {
             Backend::Api(api) => api.send(turn).await,
             Backend::ClaudeCode(cc) => cc.send(turn).await,
+            Backend::Open(open) => open.send(turn).await,
         }
     }
 
@@ -137,13 +170,14 @@ impl Llm {
         match &mut self.backend {
             Backend::Api(api) => api.next().await,
             Backend::ClaudeCode(cc) => cc.next().await,
+            Backend::Open(open) => open.next().await,
         }
     }
 
     /// Whether it's still there to answer.
     pub fn alive(&mut self) -> bool {
         match &mut self.backend {
-            Backend::Api(_) => true,
+            Backend::Api(_) | Backend::Open(_) => true,
             Backend::ClaudeCode(cc) => matches!(cc.child.try_wait(), Ok(None)),
         }
     }
@@ -153,6 +187,7 @@ impl Llm {
         match &mut self.backend {
             Backend::Api(api) => api.cancel(),
             Backend::ClaudeCode(cc) => cc.cancel().await?,
+            Backend::Open(open) => open.cancel(),
         }
         Ok(())
     }
@@ -318,7 +353,7 @@ impl ClaudeCode {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

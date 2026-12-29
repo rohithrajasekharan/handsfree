@@ -14,7 +14,8 @@ use crate::{
     omarchy::config,
     panel,
     plugin::{self, Place},
-    settings::{self, Settings},
+    providers,
+    settings::{self, Provider, Settings},
     setup,
     ui::paint::Panel,
     voice,
@@ -23,6 +24,7 @@ use anyhow::{Context, Result, anyhow};
 use eframe::egui;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{
@@ -74,6 +76,10 @@ enum Event {
     /// Keys pressed for a new shortcut, and what they do now.
     Chord(Result<Option<(String, Option<String>)>>),
     Tested(Result<(Duration, Duration)>),
+    /// The keyring answered; `providers` remembers what.
+    KeyFound,
+    /// What a provider has on offer.
+    Offer(Provider, Result<Vec<String>>),
     Heard(Value),
     HeardLast(Option<String>),
     Config(Result<Panel>),
@@ -128,6 +134,15 @@ enum Timing {
 }
 
 #[derive(Default)]
+enum Offer {
+    #[default]
+    Unasked,
+    Asking,
+    All(Vec<String>),
+    Failed(String),
+}
+
+#[derive(Default)]
 struct Listening {
     line: Option<UnixStream>,
     level: f32,
@@ -156,12 +171,18 @@ struct App {
     config: Option<Result<Panel, String>>,
     filter: String,
     other_model: String,
+    new_key: String,
+    address: String,
+    finding_key: bool,
+    offer: Offer,
+    /// The model last used with each provider.
+    last_used: HashMap<&'static str, String>,
     new_private: String,
 }
 
 fn look_around(mics: bool) -> Around {
     crate::learn::load(true);
-    let state = Line::open(&json!({"cmd": "state"})).and_then(|mut l| l.next()).ok().flatten().filter(|s| s["version"] == env!("CARGO_PKG_VERSION"));
+    let state = Line::open(&json!({"cmd": "state"})).and_then(Line::at_once).and_then(|mut l| l.next()).ok().flatten().filter(|s| s["version"] == env!("CARGO_PKG_VERSION"));
     Around {
         look: Look::current(),
         settings: Settings::load().map_err(|e| format!("{e:#}")),
@@ -221,6 +242,11 @@ impl App {
             config: None,
             filter: String::new(),
             other_model: String::new(),
+            new_key: String::new(),
+            address: String::new(),
+            finding_key: false,
+            offer: Offer::Unasked,
+            last_used: HashMap::new(),
             new_private: String::new(),
         }
     }
@@ -262,6 +288,10 @@ impl App {
             }
             Event::Tested(Ok((first, next))) => self.timing = Timing::Took(first, next),
             Event::Tested(Err(e)) => self.timing = Timing::Failed(format!("{e:#}")),
+            Event::KeyFound => self.finding_key = false,
+            Event::Offer(from, _) if from != self.settings.model.provider => {}
+            Event::Offer(_, Ok(all)) => self.offer = Offer::All(all),
+            Event::Offer(_, Err(e)) => self.offer = Offer::Failed(format!("{e:#}")),
             // Late news from a test that was already stopped.
             Event::Heard(_) | Event::HeardLast(_) if self.listening.line.is_none() => {}
             Event::Heard(heard) => {

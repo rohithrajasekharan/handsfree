@@ -205,9 +205,16 @@ mod engine {
     impl Drop for Voice {
         fn drop(&mut self) {
             drop(self.0.take());
-            if let Some(thread) = self.1.take() {
-                let _ = thread.join();
+            let Some(thread) = self.1.take() else { return };
+            // It may have a sound system to wait for that no longer answers.
+            let until = Instant::now() + Duration::from_secs(8);
+            while !thread.is_finished() {
+                if Instant::now() > until {
+                    return log::note("the voice part didn't stop in time");
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
+            let _ = thread.join();
         }
     }
 
@@ -501,11 +508,25 @@ mod engine {
             unread as usize / (CHUNK * 2)
         }
 
-        /// Whether sound starts arriving, or the recording ends, within this time.
+        /// Whether a whole moment is there to read, or the recording ends, within this time.
         fn stirs(&self, within: Duration) -> bool {
-            let mut poll = libc::pollfd { fd: self.pipe(), events: libc::POLLIN, revents: 0 };
-            // Safe: one valid descriptor, for as long as the call takes.
-            unsafe { libc::poll(&mut poll, 1, within.as_millis() as i32) > 0 }
+            let until = Instant::now() + within;
+            loop {
+                let left = until.saturating_duration_since(Instant::now());
+                let mut poll = libc::pollfd { fd: self.pipe(), events: libc::POLLIN, revents: 0 };
+                // Safe: one valid descriptor, for as long as the call takes.
+                if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) } <= 0 {
+                    return false;
+                }
+                if poll.revents & libc::POLLHUP != 0 || self.waiting() > 0 {
+                    return true;
+                }
+                // Only part of one so far, which may be all there will be.
+                if left.is_zero() {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
         }
 
         fn ended(&mut self) -> bool {
@@ -552,6 +573,8 @@ mod engine {
         /// Moments of perfect silence since it was opened, until there is any
         /// sound. Later on it means little: headsets go silent between words.
         silent: Option<u32>,
+        /// When it last gave anything at all, silence included.
+        alive: Instant,
         /// Whether the echo canceller is still starting, for one that was awake
         /// before: until then the raw sound will do.
         starting: bool,
@@ -665,10 +688,21 @@ mod engine {
             // Headsets see to their own level, and a change only makes them fainter.
             let level = (level && !mic.name.starts_with("bluez")).then(|| Leveler::new(&mic));
             log::note(&format!("listening through {}{}", mic.label, if clean.is_some() { "" } else { ", without echo removal" }));
-            Ok(Self { raw, clean, level, mic, silent: (!awake).then_some(0), starting: awake, headset, _music: music })
+            Ok(Self { raw, clean, level, mic, silent: (!awake).then_some(0), alive: Instant::now(), starting: awake, headset, _music: music })
         }
 
+        /// Comes back with nothing now and then if there is nothing, so whoever
+        /// is waiting can be told to stop.
         fn read_raw(&mut self) -> Result<Vec<f32>> {
+            if !self.raw.stirs(Duration::from_millis(100)) {
+                if self.alive.elapsed() > Duration::from_secs(if self.slow() { 10 } else { 5 }) {
+                    // Says so if it's not just this microphone.
+                    mic::list()?;
+                    bail!("{} stopped giving sound", self.mic.label);
+                }
+                return Ok(vec![]);
+            }
+            self.alive = Instant::now();
             let samples = self.raw.read().with_context(|| format!("{} stopped", self.mic.label))?;
             self.silent = self.silent.filter(|_| samples.iter().all(|s| *s == 0.0)).map(|n| n + 1);
             // Two and a half seconds, or eight.
@@ -765,6 +799,8 @@ mod engine {
                         // Also when already listening: it may be another microphone now.
                         drop(mic.take());
                         drop(warm.take());
+                        // In case the sound system didn't answer last time.
+                        mic::recover();
                         wish = Some(Wish::new(setting, level, expected));
                     }
                 }
@@ -836,6 +872,7 @@ mod engine {
             }
             let (Some(source), Some(ears)) = (&mut mic, &mut ears) else { continue };
             match source.read() {
+                Ok(samples) if samples.is_empty() => {}
                 Ok(samples) => {
                     match (source.silent, waking) {
                         (None, Some(since)) => {
@@ -874,6 +911,18 @@ mod engine {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_recording_that_stalls_isnt_waited_for() {
+            let recording = |script: &str| Recording(Command::new("sh").args(["-c", script]).stdout(Stdio::piped()).spawn().unwrap());
+            let started = Instant::now();
+            assert!(!recording("exec sleep 20").stirs(Duration::from_millis(50)), "nothing");
+            assert!(!recording("printf half; exec sleep 20").stirs(Duration::from_millis(50)), "part of a moment");
+            assert!(started.elapsed() < Duration::from_secs(2));
+            assert!(recording("head -c 2560 /dev/zero; exec sleep 20").stirs(Duration::from_secs(5)), "a whole one");
+            let mut over = recording("exit");
+            assert!(over.stirs(Duration::from_secs(5)) && over.read().is_err(), "the end");
+        }
 
         fn moment(loudness_db: f32) -> Vec<f32> {
             let level = 10f32.powf(loudness_db / 20.0);

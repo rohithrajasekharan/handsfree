@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
+    io::Read,
     path::PathBuf,
-    process::Command,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,8 +45,41 @@ impl Mic {
     }
 }
 
+/// Ask the sound system something. It can hang, and then nothing that waits
+/// for it ever hears back.
+pub fn ask(program: &str, args: &[&str]) -> Result<Output> {
+    ask_within(Duration::from_secs(3), program, args)
+}
+
+fn ask_within(limit: Duration, program: &str, args: &[&str]) -> Result<Output> {
+    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let mut child = child.with_context(|| format!("running {program}"))?;
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    // Reads along, since a long answer doesn't fit in a pipe.
+    let reader = std::thread::spawn(move || {
+        let (mut stdout, mut stderr) = (vec![], vec![]);
+        let _ = out.read_to_end(&mut stdout);
+        let _ = err.read_to_end(&mut stderr);
+        (stdout, stderr)
+    });
+    let until = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("the computer's sound system isn't answering. `omarchy restart audio` in a terminal starts it again");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let (stdout, stderr) = reader.join().unwrap_or_default();
+    Ok(Output { status, stdout, stderr })
+}
+
 fn pactl(args: &[&str]) -> Result<String> {
-    let out = Command::new("pactl").args(args).output().context("running pactl")?;
+    let out = ask("pactl", args)?;
     if !out.status.success() {
         bail!("pactl {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -52,8 +87,8 @@ fn pactl(args: &[&str]) -> Result<String> {
 }
 
 pub fn list() -> Result<Vec<Mic>> {
-    let default = pactl(&["get-default-source"]).unwrap_or_default();
-    Ok(parse(&serde_json::from_str(&pactl(&["-f", "json", "list", "sources"])?)?, &default))
+    let all = serde_json::from_str(&pactl(&["-f", "json", "list", "sources"])?)?;
+    Ok(parse(&all, &pactl(&["get-default-source"]).unwrap_or_default()))
 }
 
 fn parse(sources: &Value, default: &str) -> Vec<Mic> {
@@ -186,9 +221,8 @@ pub fn recover() {
     if memory.restore.is_empty() {
         return;
     }
-    for (name, volumes) in std::mem::take(&mut memory.restore) {
-        let _ = set(&name, &volumes);
-    }
+    // What can't be put back now is tried again next time.
+    memory.restore.retain(|name, volumes| set(name, volumes).is_err());
     memory.save();
 }
 
@@ -260,9 +294,13 @@ impl Drop for Leveler {
         }
         let ours: Vec<u32> = self.was.iter().map(|v| scaled(*v, self.cut)).collect();
         // Unless someone moved the slider meanwhile; then theirs stands.
-        let untouched = list().is_ok_and(|all| all.iter().any(|m| m.name == self.name && m.volumes.iter().zip(&ours).all(|(a, b)| a.abs_diff(*b) < 700)));
-        if untouched {
-            let _ = set(&self.name, &self.was);
+        let put_back = list().and_then(|all| {
+            let untouched = all.iter().any(|m| m.name == self.name && m.volumes.iter().zip(&ours).all(|(a, b)| a.abs_diff(*b) < 700));
+            if untouched { set(&self.name, &self.was) } else { Ok(()) }
+        });
+        if put_back.is_err() {
+            // `recover` tries again.
+            return;
         }
         let mut memory = Memory::load();
         memory.restore.remove(&self.name);
@@ -273,6 +311,15 @@ impl Drop for Leveler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doesnt_wait_forever() {
+        let started = Instant::now();
+        let error = ask_within(Duration::from_millis(80), "sleep", &["20"]).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2) && error.to_string().contains("isn't answering"));
+        let long = ask_within(Duration::from_secs(20), "seq", &["60000"]).unwrap();
+        assert!(long.status.success() && long.stdout.ends_with(b"\n60000\n"), "all of it, though it doesn't fit in a pipe");
+    }
 
     #[test]
     fn reads_pactl() {

@@ -40,8 +40,27 @@ Files that were already there are backed up first, and everything is put back if
 Hyprland reports an error. `handsfree uninstall` takes it all out again. Restart
 your browser once after setup.
 
-For the model, handsfree uses the Claude API if it finds a key or sign-in, and
-your signed-in Claude Code otherwise:
+### Choose a model
+
+Pick who answers on the Model page of the app, and paste a key if they need one.
+
+| Provider | Key, if it's in your environment | Models it suggests |
+|---|---|---|
+| Claude (the default) | your signed-in Claude Code, `ant auth login`, or `ANTHROPIC_API_KEY` | Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2 |
+| OpenAI | `OPENAI_API_KEY` | GPT-6.1 Terra, GPT-6.2 Sol, GPT-6 Luna, GPT-6.3 Astra |
+| Google | `GEMINI_API_KEY` | Gemini Helium, Gemini 4 Neon, Gemini 4 Carbon |
+| xAI | `XAI_API_KEY` | Grok 4.7, Grok 4.3 |
+| Meta | `MODEL_API_KEY` | Muse Spark 1.3, Muse Ember 1.1, Muse Wonder 1.0 |
+| Mistral | `MISTRAL_API_KEY` | Mistral Large 4, Mistral Small |
+| OpenRouter | `OPENROUTER_API_KEY` | one key for models from nearly everyone |
+| On this computer | none | whatever [Ollama](https://ollama.com) or a server like it has |
+| Another address | `HANDSFREE_API_KEY` | anything that works like OpenAI's Chat Completions |
+
+"Show all" lists everything a provider has right now, so new models work without
+an update. A key you paste is kept in your system keyring, never in the settings
+file. API keys are billed by their provider, separately from a chat subscription.
+
+For the Claude API, sign in or use a key:
 
 ```sh
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
@@ -55,7 +74,7 @@ and used at once.
 | Page | What's on it |
 |---|---|
 | General | start and stop handsfree, change the shortcut by pressing it, put an icon on the left, center or right of the Omarchy bar, start at login |
-| Model | Claude Code or the Claude API, which model, how hard it works, and a button that times it |
+| Model | who answers, their key, which model, how hard it works, and a button that times it |
 | Voice | download the speech model, pick a microphone, and a test that shows whether it hears you and not your speakers |
 | Safety | how long it waits for an answer, and the apps it never looks at |
 | Your config | everything it read from your Omarchy and Hyprland files, searchable |
@@ -187,8 +206,12 @@ its own earlier tools, not times that could be compared with these.
 - While a password manager is on screen, nothing is captured or read. Add other
   apps under `privacy.never_look_at`.
 - What's in the active window (control names, and sometimes a screenshot) goes
-  to Claude with your request. Speech is turned into text on your machine and
-  the sound goes nowhere.
+  with your request to the provider you chose; OpenRouter passes it on to
+  whoever runs the model. With a model on this computer it goes nowhere, unless
+  it's one of Ollama's cloud models. On Google's free quota, Google uses what's
+  sent to improve its products and people there may read it; with billing on it
+  doesn't.
+- Speech is turned into text on your machine and the sound goes nowhere.
 - It can still make mistakes, and a web page can try to mislead it. Watch it
   when it matters.
 
@@ -198,8 +221,11 @@ The app writes `~/.config/handsfree/config.toml`, and you can edit it yourself:
 
 ```toml
 [model]
+provider = "auto"          # Claude; or claude-code, claude-api, openai, google, xai,
+                           # meta, mistral, openrouter, local, custom
 name = "claude-opus-5-6"
 effort = "low"             # higher thinks longer
+# address = "http://localhost:11434/v1"   # only for local and custom
 
 [ui]
 position = "bottom"        # or "top"
@@ -241,6 +267,8 @@ has to stay with the headset's.
 **When something goes wrong.** `~/.local/state/handsfree/log` lists what happened
 and when: which microphone was used, that something was heard, how a request
 ended. It never holds what you said or typed.
+If the computer's sound system hangs, handsfree says so instead of waiting for it,
+and `omarchy restart audio` in a terminal starts it again.
 
 `claude-opus-5-6` needs an account with 30-day data retention. When it declines
 a request through the API, another Claude model answers instead.
@@ -251,8 +279,14 @@ a request through the API, another Claude model answers instead.
   noise and echo added, and with recordings of one Indian English speaker from a public
   speech dataset, not yet measured with people talking to it live. Unusual names and short words are still misheard at
   times.
-- The direct Claude API route is written but hasn't been run against the real
-  API. Everything above was measured through Claude Code.
+- Only Claude, through Claude Code, has done real work with handsfree so far, and
+  everything above was measured with it. The other providers and the direct Claude
+  API are written from their documentation. The others were tested with stand-in
+  servers, and with a made-up key against the real ones. How well each model works
+  a desktop is still to be found out.
+- A model has to be able to see pictures. One on your own computer also needs at
+  least 32,000 tokens of context, and Ollama often starts with 4,000:
+  `OLLAMA_CONTEXT_LENGTH=32000 ollama serve`.
 - Firefox hasn't been tested. Chromium and Brave have.
 - Apps that report no controls, like terminals and games, are handled from
   pictures, which is slower and less exact.
@@ -267,7 +301,7 @@ together, and checks them against known checksums:
   (CC-BY-4.0) hears everything you say, in about a tenth of a second.
 - [Parakeet TDT 0.6B redux](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-redux-int4)
   (CC-BY-4.0) is asked when the first one's words are nothing handsfree knows. It's
-  better at names. If that doesn't settle it, Claude gets both versions.
+  better at names. If that doesn't settle it, the model you chose gets both versions.
 
 [Silero](https://github.com/snakers4/silero-vad) (MIT) tells speech from silence.
 Both models stay in memory while you use voice and for ten minutes after, about
@@ -277,4 +311,4 @@ Both models stay in memory while you use voice and for ten minutes after, about
 
 [MIT](LICENSE). The speech models are downloaded separately and keep their own
 licenses, named above. Handsfree is an independent project, not affiliated with
-Omarchy, OpenAI or Anthropic.
+Omarchy or any of the providers above.

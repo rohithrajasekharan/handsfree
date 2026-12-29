@@ -22,7 +22,11 @@ pub struct Settings {
 #[serde(default, deny_unknown_fields)]
 pub struct Model {
     pub provider: Provider,
+    /// The model's id, as its provider writes it.
     pub name: String,
+    /// Where to find it, for `local` and `custom`. Usually ends in /v1.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub address: String,
     /// low, medium, high, xhigh or max. Low answers fastest.
     pub effort: String,
     /// Stop after this many model turns on one request.
@@ -32,12 +36,23 @@ pub struct Model {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {
-    /// The API when a key or `ant` sign-in is found, otherwise Claude Code.
+    /// Claude: the API when a key or `ant` sign-in is found, otherwise Claude Code.
     Auto,
     /// The Claude API directly.
-    Api,
+    #[serde(alias = "api")]
+    ClaudeApi,
     /// Your signed-in `claude` command.
     ClaudeCode,
+    Openai,
+    Google,
+    Xai,
+    Meta,
+    Mistral,
+    Openrouter,
+    /// Ollama, or anything like it, on this computer.
+    Local,
+    /// Any address that works like OpenAI's Chat Completions.
+    Custom,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -99,7 +114,7 @@ pub struct Voice {
 
 impl Default for Model {
     fn default() -> Self {
-        Self { provider: Provider::Auto, name: "claude-opus-5-6".into(), effort: "low".into(), max_turns: 40 }
+        Self { provider: Provider::Auto, name: "claude-opus-5-6".into(), address: String::new(), effort: "low".into(), max_turns: 40 }
     }
 }
 

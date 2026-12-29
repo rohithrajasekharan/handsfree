@@ -15,6 +15,7 @@ use crate::{
         apps,
         config::{Action, Bind},
     },
+    providers,
     reflex::{self, Browse, Do, Reflex},
     settings::{Cursor, Position, Settings},
     sounds::Phrases,
@@ -243,7 +244,9 @@ impl Agent {
         let mut held = self.llm.lock().await;
         if held.as_mut().is_none_or(Held::worn) {
             let system = system_prompt(&self.reflex());
-            *held = Some(Held { llm: Llm::start(&self.settings().model, system)?, used: Instant::now() });
+            // It may have to ask the keyring.
+            let llm = block_in_place(|| Llm::start(&self.settings().model, system))?;
+            *held = Some(Held { llm, used: Instant::now() });
         }
         Ok(())
     }
@@ -902,7 +905,11 @@ impl Run<'_> {
                 Some(f) => f,
                 None => block_in_place(|| agent.eyes.look())?,
             };
-            text.push_str(&format!("Screenshot: {}x{}\n", frame.width, frame.height));
+            if providers::uses_grid(&self.settings.model) {
+                text.push_str("Screenshot: x,y runs from 0,0 at its top left to 1000,1000 at its bottom right\n");
+            } else {
+                text.push_str(&format!("Screenshot: {}x{}\n", frame.width, frame.height));
+            }
             jpeg = Some(block_in_place(|| frame.jpeg())?);
             self.frame = Some(frame);
         }
@@ -922,7 +929,11 @@ impl Run<'_> {
         match target {
             Target::Point(x, y) => {
                 let frame = self.frame.as_ref().context("there's no screenshot yet, so use `look` first")?;
-                Ok(Aim { at: frame.to_layout(*x, *y), node: None })
+                let (x, y) = match providers::uses_grid(&self.settings.model) {
+                    true => (x * frame.width as f64 / 1000.0, y * frame.height as f64 / 1000.0),
+                    false => (*x, *y),
+                };
+                Ok(Aim { at: frame.to_layout(x, y), node: None })
             }
             Target::Id(id) => {
                 let mut node = self.nodes.iter().find(|n| n.id == *id).cloned().with_context(|| format!("there is no {id} on screen"))?;

@@ -1,6 +1,6 @@
 [package]
 name = "handsfree"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Realtime computer use for Omarchy: say or type it, and it happens on your desktop"
 license = "MIT"
@@ -16,7 +16,7 @@ anyhow = "1"
 calloop = "0.14"
 clap = { version = "4", features = ["derive"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland"] }
 fast_image_resize = "5"
 futures-util = "0.3"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
@@ -24,6 +24,7 @@ libc = "0.2"
 memmap2 = "0.9"
 mlua = { version = "0.12", features = ["lua55", "vendored", "error-send"] }
 regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sherpa-onnx = { version = "2", optional = true }

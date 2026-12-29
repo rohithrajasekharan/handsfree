@@ -4,7 +4,10 @@ use super::{
     widgets::{self as w, Kind, Look},
     *,
 };
-use crate::settings::{Cursor, Position, Provider};
+use crate::{
+    providers::Key as ApiKey,
+    settings::{Cursor, Position},
+};
 use eframe::egui::{Align, ComboBox, Key, Layout, RichText, TextEdit, Ui};
 
 /// Quicker than this isn't worth announcing.
@@ -14,8 +17,9 @@ fn seconds(d: Duration) -> String {
     format!("{:.1} s", d.as_secs_f32())
 }
 
-fn open_file(path: &std::path::Path) -> Result<()> {
-    std::process::Command::new("xdg-open").arg(path).spawn().context("opening the file")?;
+/// A file or an address, in whatever the user has for it.
+fn show(what: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+    std::process::Command::new("xdg-open").arg(what).spawn().context("opening it")?;
     Ok(())
 }
 
@@ -32,7 +36,7 @@ impl App {
                 w::text(ui, look, "Your settings file has a mistake in it, so nothing here can be saved.");
                 w::small(ui, look.muted, &why);
                 if w::button(ui, look, "Open the file", Kind::Plain)
-                    && let Err(e) = open_file(&settings::path())
+                    && let Err(e) = show(settings::path())
                 {
                     self.say(format!("{e:#}"), true);
                 }
@@ -200,41 +204,13 @@ impl App {
     fn model(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Model");
         w::small(ui, look.muted, "Many requests never need it: opening apps, your own shortcuts and simple commands run straight away.");
-        let mut changed = false;
-
-        w::group(ui, look, "Reached through");
-        let found = llm::choose(&self.settings.model);
-        let detail = match &found {
-            Ok((_, how)) => format!("Using {how}."),
-            Err(e) => format!("{e:#}."),
-        };
-        w::row(ui, look, "Connection", &detail, |ui| {
-            let ways = [(Provider::Auto, "Automatic"), (Provider::ClaudeCode, "Claude Code"), (Provider::Api, "Claude API")];
-            changed |= w::choice(ui, look, "Connection", &mut self.settings.model.provider, &ways);
-        });
-
-        w::group(ui, look, "Which one");
-        ui.add_space(8.0);
-        for (id, name, about) in llm::MODELS {
-            if w::option(ui, look, name, about, id, self.settings.model.name == id) && self.settings.model.name != id {
-                self.settings.model.name = id.into();
-                changed = true;
-            }
-        }
-        let other = !llm::MODELS.iter().any(|m| m.0 == self.settings.model.name);
-        let detail = if other { format!("Using {}.", self.settings.model.name) } else { "Type its exact name.".into() };
-        w::row(ui, look, "Another model", &detail, |ui| {
-            let entered = field(ui, &mut self.other_model, "claude-…", 200.0);
-            let name = self.other_model.trim().to_string();
-            if (entered || (!name.is_empty() && w::button(ui, look, "Use", Kind::Plain))) && !name.is_empty() {
-                self.settings.model.name = name;
-                self.other_model.clear();
-                changed = true;
-            }
-        });
+        w::group(ui, look, "Who answers");
+        let (mut changed, ready) = self.provider(ui, look);
+        w::group(ui, look, "Which model");
+        changed |= self.which_model(ui, look);
 
         w::group(ui, look, "How hard it works");
-        w::row(ui, look, "Effort", "Low answers fastest, and is enough for most things on a desktop.", |ui| {
+        w::row(ui, look, "Effort", "Low answers fastest, and is enough for most things on a desktop. Where a model lacks a level, a lower one or its own default is used.", |ui| {
             const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
             let mut level = LEVELS.iter().position(|l| *l == self.settings.model.effort).unwrap_or(0);
             if w::choice(ui, look, "Effort", &mut level, &[(0, "Low"), (1, "Medium"), (2, "High"), (3, "Extra"), (4, "Max")]) {
@@ -252,13 +228,13 @@ impl App {
 
         w::group(ui, look, "Speed here");
         let detail = match &self.timing {
-            Timing::Never => "Sends three short made-up requests. Nothing on your screen is sent.".into(),
+            Timing::Never => "Sends three short made-up requests, which a paid key is charged for. Nothing on your screen is sent.".into(),
             Timing::Running => "Asking…".into(),
             Timing::Took(first, later) => format!("First action after {}, counting the time to connect. After that, {}.", seconds(*first), seconds(*later)),
             Timing::Failed(why) => why.clone(),
         };
         w::row(ui, look, "Time this model", &detail, |ui| {
-            ui.add_enabled_ui(!matches!(self.timing, Timing::Running) && found.is_ok(), |ui| {
+            ui.add_enabled_ui(!matches!(self.timing, Timing::Running) && ready, |ui| {
                 if w::button(ui, look, "Try it", Kind::Plain) {
                     self.time_model();
                 }
@@ -267,6 +243,178 @@ impl App {
         if changed {
             self.timing = Timing::Never;
             self.save();
+        }
+    }
+
+    /// Who answers and what it takes to reach them. Says whether that changed,
+    /// and whether they can be asked.
+    fn provider(&mut self, ui: &mut Ui, look: &Look) -> (bool, bool) {
+        let before = self.settings.model.clone();
+        let mut provider = before.provider;
+        let known = providers::key_known(provider);
+        if !known && !self.finding_key {
+            self.finding_key = true;
+            self.desk.start(move |_| {
+                providers::key(provider);
+                Event::KeyFound
+            });
+        }
+        let found = known.then(|| llm::choose(&before));
+        let detail = match &found {
+            Some(Ok((_, how))) => format!("Using {how}."),
+            Some(Err(_)) if !matches!(provider, Provider::Custom | Provider::ClaudeApi) && providers::takes_key(provider) && providers::key(provider).is_none() => "Not ready: it needs a key.".into(),
+            Some(Err(_)) if before.name.is_empty() && providers::address(&before).is_ok() => "Not ready: pick a model below.".into(),
+            Some(Err(e)) => format!("Not ready: {e:#}."),
+            None => "Asking your keyring for the key…".into(),
+        };
+        w::row(ui, look, "Provider", &detail, |ui| {
+            let shown = providers::ALL.iter().find(|p| p.0 == provider).map_or("", |p| p.1);
+            ComboBox::from_id_salt("provider").width(200.0).height(400.0).selected_text(shown).show_ui(ui, |ui| {
+                for (p, name) in providers::ALL {
+                    ui.selectable_value(&mut provider, p, name);
+                }
+            });
+        });
+        if provider != before.provider {
+            self.switch(provider);
+            return (true, false);
+        }
+        let about = providers::about(provider);
+        if matches!(provider, Provider::Local | Provider::Custom) {
+            let detail = if before.address.is_empty() { about.base } else { &before.address };
+            w::row(ui, look, "Address", detail, |ui| {
+                let hint = if about.base.is_empty() { "https://…/v1" } else { about.base };
+                let entered = field(ui, &mut self.address, hint, 240.0);
+                if (entered || (!self.address.is_empty() && w::button(ui, look, "Use", Kind::Plain))) && !self.address.trim().is_empty() {
+                    let address = self.address.trim().to_string();
+                    match providers::address(&settings::Model { address: address.clone(), ..before.clone() }) {
+                        Ok(_) => {
+                            self.settings.model.address = address;
+                            self.address.clear();
+                            self.notice = None;
+                            self.offer = Offer::Unasked;
+                        }
+                        Err(e) => self.say(format!("{e:#}"), true),
+                    }
+                }
+            });
+        }
+        let signed_in = provider == Provider::ClaudeApi && llm::api_credentials().is_some();
+        if known && providers::takes_key(provider) && !signed_in {
+            self.key(ui, look, provider);
+        }
+        if !about.note.is_empty() {
+            ui.add_space(6.0);
+            w::small(ui, look.muted, about.note);
+        }
+        (self.settings.model != before, matches!(found, Some(Ok(_))))
+    }
+
+    fn key(&mut self, ui: &mut Ui, look: &Look, provider: Provider) {
+        let about = providers::about(provider);
+        match providers::key(provider) {
+            Some(ApiKey::Env(name, _)) => w::row(ui, look, "Key", &format!("From {name}, which is set in your environment."), |_| {}),
+            Some(ApiKey::Saved(_)) => w::row(ui, look, "Key", "Saved in your keyring.", |ui| {
+                if w::button(ui, look, "Remove", Kind::Plain) {
+                    self.work("Removing the key…", move || {
+                        providers::remove_key(provider)?;
+                        reload()?;
+                        Ok("Key removed")
+                    });
+                }
+            }),
+            None => w::row(ui, look, "Key", "Kept in your keyring, not in the settings file.", |ui| {
+                let edit = TextEdit::singleline(&mut self.new_key).password(true).hint_text("Paste it here").desired_width(190.0);
+                let edit = ui.add(edit.margin(egui::Margin::symmetric(10, 7)));
+                let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if self.new_key.trim().is_empty() {
+                    if !about.keys.is_empty()
+                        && w::button(ui, look, "Get one", Kind::Plain)
+                        && let Err(e) = show(about.keys)
+                    {
+                        self.say(format!("{e:#}"), true);
+                    }
+                } else if w::button(ui, look, "Save", Kind::Main) || entered {
+                    let key = std::mem::take(&mut self.new_key);
+                    self.work("Saving the key…", move || {
+                        providers::save_key(provider, &key)?;
+                        reload()?;
+                        Ok("Key saved")
+                    });
+                }
+            }),
+        }
+    }
+
+    /// Go to another provider, and back to the model last used there.
+    fn switch(&mut self, provider: Provider) {
+        let model = &mut self.settings.model;
+        self.last_used.insert(providers::about(model.provider).name, model.name.clone());
+        let about = providers::about(provider);
+        model.name = self.last_used.get(about.name).cloned().unwrap_or_else(|| about.models.first().map_or(String::new(), |m| m.0.into()));
+        model.provider = provider;
+        model.address.clear();
+        self.new_key.clear();
+        self.address.clear();
+        self.other_model.clear();
+        self.offer = Offer::Unasked;
+    }
+
+    fn which_model(&mut self, ui: &mut Ui, look: &Look) -> bool {
+        const MOST: usize = 12;
+        let provider = self.settings.model.provider;
+        let about = providers::about(provider);
+        let using = self.settings.model.name.clone();
+        let mut pick = None;
+        ui.add_space(8.0);
+        for (id, name, what) in about.models {
+            if w::option(ui, look, name, what, id, using == *id) {
+                pick = Some(id.to_string());
+            }
+        }
+        let detail = match &self.offer {
+            Offer::Failed(why) => format!("{why}."),
+            Offer::Asking => "Asking what there is…".into(),
+            _ if !using.is_empty() && !about.models.iter().any(|m| m.0 == using) => format!("Using {using}."),
+            Offer::All(_) => "Type part of its name to find it.".into(),
+            _ => "Type its exact name.".into(),
+        };
+        let claude = matches!(provider, Provider::Auto | Provider::ClaudeApi | Provider::ClaudeCode);
+        let (title, hint) = if about.models.is_empty() { ("Model", "its name") } else { ("Another model", about.models[0].0) };
+        w::row(ui, look, title, &detail, |ui| {
+            let entered = field(ui, &mut self.other_model, hint, 200.0);
+            let name = self.other_model.trim().to_string();
+            if !name.is_empty() && (w::button(ui, look, "Use", Kind::Plain) || entered) {
+                pick = Some(name);
+            } else if name.is_empty() && !claude && matches!(self.offer, Offer::Unasked | Offer::Failed(_)) && w::button(ui, look, "Show all", Kind::Plain) {
+                self.offer = Offer::Asking;
+                let model = self.settings.model.clone();
+                self.desk.start(move |_| {
+                    let ask = || tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(providers::list(&model));
+                    Event::Offer(model.provider, ask())
+                });
+            }
+        });
+        if let Offer::All(all) = &self.offer {
+            let typed = self.other_model.trim().to_lowercase();
+            let fits: Vec<&String> = all.iter().filter(|id| id.to_lowercase().contains(&typed)).collect();
+            for id in fits.iter().take(MOST) {
+                if w::option(ui, look, id, "", "", using == **id) {
+                    pick = Some(id.to_string());
+                }
+            }
+            if fits.len() > MOST {
+                w::small(ui, look.muted, &format!("And {} more. Type part of a name above to find it.", fits.len() - MOST));
+            }
+        }
+        match pick {
+            Some(name) => {
+                self.other_model.clear();
+                let new = name != using;
+                self.settings.model.name = name;
+                new
+            }
+            None => false,
         }
     }
 
