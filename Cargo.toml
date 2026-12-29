@@ -1,6 +1,6 @@
 [package]
 name = "handsfree"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 description = "Realtime computer use for Omarchy: say or type it, and it happens on your desktop"
 license = "MIT"
@@ -27,7 +27,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sherpa-onnx = { version = "2", optional = true }
+sherpa-onnx = { version = "=2.0.4", optional = true }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 tiny-skia = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal"] }
@@ -39,6 +39,10 @@ wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 xkbcommon = "0.9"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+# Checks the library it downloads against a known SHA-256, which the published one doesn't.
+[patch.crates-io]
+sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 
 [profile.dev]
 opt-level = 1

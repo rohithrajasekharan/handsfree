@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "handsfree"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "anthropic",
  "anyhow",
@@ -3832,10 +3832,9 @@ dependencies = [
 [[package]]
 name = "sherpa-onnx-sys"
 version = "2.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ee2ef90bb91b86238e1a5537c3bd054819019e4e6bb9bd0a8bb15f597348cd9"
 dependencies = [
  "bzip2 0.4.4",
+ "sha2",
  "tar",
  "ureq",
  "zip",

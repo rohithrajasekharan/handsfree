@@ -23,12 +23,24 @@ BarWidget {
   readonly property string shown: installed || mode !== "off" ? mode : "missing"
   readonly property bool busy: mode === "listening" || mode === "working"
 
+  // handsfree writes one short line. Whatever is in the file, no more than this
+  // is read, and anything longer, broken or half written leaves the icon as it was.
+  readonly property int most: 256
+  readonly property string file: Quickshell.env("XDG_RUNTIME_DIR") + "/handsfree-" + Quickshell.env("WAYLAND_DISPLAY") + ".json"
+  property bool again: false
+
+  function read() {
+    if (reader.running) root.again = true
+    else reader.running = true
+  }
+
   function take(text) {
+    if (text.length > root.most) return
     try {
       var next = JSON.parse(text).state
       if (["off", "idle", "open", "listening", "working", "waiting"].indexOf(next) !== -1) root.mode = next
     } catch (e) {
-      // Caught halfway through being written; the rest is on its way.
+      // The rest is on its way, and changes the file again.
     }
   }
 
@@ -41,12 +53,28 @@ BarWidget {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
+  // Only watches; reading through it would take in the whole file.
   FileView {
-    path: Quickshell.env("XDG_RUNTIME_DIR") + "/handsfree-" + Quickshell.env("WAYLAND_DISPLAY") + ".json"
+    path: root.file
     watchChanges: true
+    preload: false
     printErrors: false
-    onLoaded: root.take(text())
-    onFileChanged: reload()
+    onFileChanged: {
+      reload()
+      root.read()
+    }
+  }
+
+  Process {
+    id: reader
+    running: true
+    command: ["sh", "-c", '[ -f "$1" ] && exec head -c "$2" -- "$1"', "sh", root.file, String(root.most + 1)]
+    stdout: StdioCollector { onStreamFinished: root.take(text) }
+    onExited: {
+      if (!root.again) return
+      root.again = false
+      running = true
+    }
   }
 
   // Once at the start, and again when clicked.
