@@ -859,14 +859,14 @@ impl Run<'_> {
             text.push('\n');
         }
         match &window {
-            Some(w) => text.push_str(&format!("Window: {} {:?} on workspace {}\n", w.class, w.title, w.workspace.name)),
+            Some(w) => text.push_str(&format!("Window: {} on workspace {}\n", named(w, private, usize::MAX), w.workspace.name)),
             None => text.push_str("Window: none, the workspace is empty\n"),
         }
         let others: Vec<String> = windows
             .iter()
             .filter(|w| window.as_ref().is_none_or(|a| a.address != w.address))
             .take(20)
-            .map(|w| format!("{} {:?} ({})", w.class, clip(&w.title, 60), w.workspace.name))
+            .map(|w| format!("{} ({})", named(w, self.is_private(w), 60), w.workspace.name))
             .collect();
         if !others.is_empty() {
             text.push_str(&format!("Other windows: {}\n", others.join(", ")));
@@ -1489,6 +1489,11 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// What the model is told a window is. A private one's title stays here.
+fn named(window: &Window, private: bool, max: usize) -> String {
+    if private { window.class.clone() } else { format!("{} {:?}", window.class, clip(&window.title, max)) }
+}
+
 fn clip(text: &str, max: usize) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() > max { format!("{}…", text.chars().take(max - 1).collect::<String>()) } else { text }
@@ -1583,6 +1588,18 @@ mod tests {
         let (drive_tx, drive) = watch::channel(Drive::default());
         let (input_tx, input) = mpsc::unbounded_channel();
         (drive_tx, input_tx, Control { drive, input })
+    }
+
+    #[test]
+    fn titles_of_private_windows_stay_here() {
+        let window: Window = serde_json::from_value(serde_json::json!({
+            "address": "0x1", "class": "org.keepassxc.KeePassXC", "title": "family.kdbx", "at": [0, 0], "size": [1, 1],
+            "workspace": {"id": 1, "name": "1"}, "pid": 1
+        }))
+        .unwrap();
+        assert_eq!(named(&window, true, 60), "org.keepassxc.KeePassXC");
+        assert_eq!(named(&window, false, 60), "org.keepassxc.KeePassXC \"family.kdbx\"");
+        assert_eq!(named(&window, false, 7), "org.keepassxc.KeePassXC \"family…\"");
     }
 
     #[tokio::test]

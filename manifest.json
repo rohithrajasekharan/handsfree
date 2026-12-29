@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "rohith.handsfree",
   "name": "Handsfree",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "author": "rohith",
   "license": "MIT",
-  "description": "Say or type what you want and it happens on your desktop. The bar icon opens the handsfree app and shows when it's listening or working. The program is built separately, see the README.",
+  "description": "Say or type what you want and it happens on your desktop. The bar icon opens the handsfree app and shows when it's listening or working. The program is built separately, see the README. Privacy: your requests and what's on your screen go to the AI model provider you choose, so your privacy depends on what data that provider collects and keeps.",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "plugin/BarWidget.qml" },
   "barWidget": {

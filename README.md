@@ -11,6 +11,11 @@ written for Hyprland and Omarchy only.
 - "show me where to turn on dark mode"
 - "what's the shortcut to lock the screen?"
 
+> **Your privacy depends on the model provider you choose.** Handsfree sends it your
+> requests and parts of what's on your screen. What it collects, how long it keeps that
+> and what it uses it for is up to the provider, not handsfree. See
+> [what the provider gets](#what-the-model-provider-gets).
+
 ![The handsfree app, and the bar you talk or type to](preview.png)
 
 ## Set up
@@ -84,8 +89,11 @@ stay until you delete those folders. Remove keys you pasted on the Model page fi
   One of them, `sherpa-onnx-sys`, downloads sherpa-onnx's ready-made library from its
   [GitHub releases](https://github.com/k2-fsa/sherpa-onnx/releases) and doesn't check it
   against a checksum. `cargo install` with `--no-default-features` leaves it, and voice, out.
-- **To run:** Hyprland, PipeWire, `wl-clipboard` and `libsecret`, all part of Omarchy.
-- **From the network:** the model you choose, and the speech models if you want voice.
+- **To run:** Hyprland, PipeWire with `pactl`, `wl-clipboard`, `libsecret`, `fontconfig`,
+  `xdg-utils` and `curl`, all part of Omarchy.
+- **A model:** Claude Code signed in, a key from one of the providers below, or a model
+  on your own computer.
+- **From the network:** that model, and the speech models if you want voice.
 
 ### Choose a model
 
@@ -250,17 +258,37 @@ its own earlier tools, not times that could be compared with these.
   command it doesn't know counts as one that changes something, and so does one
   that would show passwords or keys.
 - It never types into password fields.
-- While a password manager is on screen, nothing is captured or read. Add other
-  apps under `privacy.never_look_at`.
-- What's in the active window (control names, and sometimes a screenshot) goes
-  with your request to the provider you chose; OpenRouter passes it on to
-  whoever runs the model. With a model on this computer it goes nowhere, unless
-  it's one of Ollama's cloud models. On Google's free quota, Google uses what's
-  sent to improve its products and people there may read it; with billing on it
-  doesn't.
+- While a password manager is on screen, no picture is taken. Its controls are never
+  read and its window title is never sent. Add other apps under
+  `privacy.never_look_at`.
 - Speech is turned into text on your machine and the sound goes nowhere.
 - It can still make mistakes, and a web page can try to mislead it. Watch it
   when it matters.
+
+### What the model provider gets
+
+Handsfree has no server, no account and no tracking of its own. But unless the model
+runs on your computer, each request that needs it sends the provider:
+
+- your words, as text, and what happened in the request so far
+- the active window's app, title and controls, with the text on them
+- the app and title of up to 20 other open windows
+- a picture of the whole monitor, when the app reports few controls or the model asks
+- the names of your shortcuts, installed apps and default apps
+- the output of commands it runs. Ones that only look, like `cat`, run without
+  asking, so that can include what's in your files
+
+That can hold private things: messages, documents, names. **From there your privacy
+depends on the provider**: what it collects, how long it keeps it, who can read it and
+whether it trains models with it. That differs between providers, and often between a
+subscription, a free quota and a paid key, so read the terms of the one you choose.
+Two things to know: on Google's free quota, Google uses what's sent to improve its
+products and people there may read it, and OpenRouter passes everything on to whoever
+runs the model.
+
+To keep it all on your computer, pick a model that runs there, and not one of Ollama's
+cloud models. Requests that need no model, like opening an app, send none of this;
+handsfree only opens an empty connection beforehand, so it's ready.
 
 ## Settings
 
@@ -356,6 +384,7 @@ Both models stay in memory while you use voice and for ten minutes after, about
 
 ## License
 
-[MIT](LICENSE). The speech models are downloaded separately and keep their own
-licenses, named above. Handsfree is an independent project, not affiliated with
+[MIT](LICENSE). The crates it's built from keep their own licenses, nearly all MIT,
+Apache-2.0 or similar; `wayland-protocols-hyprland` is LGPL-3.0. The speech models are
+downloaded separately and keep theirs, named above. Handsfree is an independent project, not affiliated with
 Omarchy or any of the providers above.
