@@ -18,14 +18,16 @@ pub enum Place {
     Right,
 }
 
-/// Omarchy names plugins after whoever installs them.
-pub fn id() -> String {
-    let user: String = std::env::var("USER").unwrap_or_default().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    format!("{}.handsfree", if user.is_empty() { "local" } else { &user })
-}
+/// The same for everyone, and for good: it's what plugins.omarchy.org knows it by.
+pub const ID: &str = "rohith.handsfree";
 
 fn dir() -> PathBuf {
-    config_home().join("omarchy/plugins").join(id())
+    config_home().join("omarchy/plugins").join(ID)
+}
+
+/// Added with `omarchy plugin add`, which then updates and removes it.
+pub fn from_repository() -> bool {
+    dir().join(".git").exists()
 }
 
 fn data_home() -> PathBuf {
@@ -44,12 +46,7 @@ fn folder(widget: &str) -> String {
     format!("{}-{hash:08x}", env!("CARGO_PKG_VERSION"))
 }
 
-fn files(program: &str) -> Vec<(PathBuf, String)> {
-    let id = id();
-    let author = id.trim_end_matches(".handsfree");
-    // Both the shell command and the QML string it sits in need it quoted.
-    let in_qml = program.replace('\\', "\\\\").replace('"', "\\\"");
-    let fill = |text: &str| text.replace("@ID@", &id).replace("@AUTHOR@", author).replace("@VERSION@", env!("CARGO_PKG_VERSION")).replace("@PROGRAM@", &in_qml);
+fn files(program: &str, plugin: bool) -> Vec<(PathBuf, String)> {
     let mut files = vec![
         (
             data_home().join("applications/handsfree.desktop"),
@@ -61,12 +58,15 @@ fn files(program: &str) -> Vec<(PathBuf, String)> {
         ),
         (data_home().join("icons/hicolor/scalable/apps/handsfree.svg"), include_str!("../assets/handsfree.svg").into()),
     ];
-    if shell_present() {
+    if plugin {
         let dir = dir();
-        let (widget, words) = (fill(include_str!("../plugin/BarWidget.qml")), include_str!("../plugin/i18n/en.json"));
+        // Both the shell command and the QML string it sits in need it quoted.
+        let in_qml = program.replace('\\', "\\\\").replace('"', "\\\"");
+        let widget = include_str!("../plugin/BarWidget.qml").replacen("string program: \"\"", &format!("string program: \"{in_qml}\""), 1);
+        let words = include_str!("../plugin/i18n/en.json");
         let folder = folder(&format!("{widget}{words}"));
         // Last, since it names the others.
-        let manifest = fill(include_str!("../plugin/manifest.json")).replace("@FOLDER@", &folder);
+        let manifest = include_str!("../manifest.json").replace("\"plugin/BarWidget.qml\"", &format!("\"{folder}/BarWidget.qml\""));
         files.push((dir.join(&folder).join("BarWidget.qml"), widget));
         files.push((dir.join(&folder).join("i18n/en.json"), words.into()));
         files.push((dir.join("manifest.json"), manifest));
@@ -76,8 +76,17 @@ fn files(program: &str) -> Vec<(PathBuf, String)> {
 
 /// Write what's missing or out of date. Says whether anything was.
 pub fn install(program: &str) -> Result<bool> {
+    write(program, shell_present() && !from_repository())
+}
+
+/// The same after an update or a move, without bringing back a plugin that was removed.
+pub fn refresh(program: &str) -> Result<bool> {
+    write(program, shell_present() && !from_repository() && dir().join("manifest.json").exists())
+}
+
+fn write(program: &str, plugin: bool) -> Result<bool> {
     let mut changed = false;
-    let files = files(program);
+    let files = files(program, plugin);
     for (path, text) in &files {
         if std::fs::read_to_string(path).is_ok_and(|now| now == *text) {
             continue;
@@ -86,8 +95,10 @@ pub fn install(program: &str) -> Result<bool> {
         std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
         changed = true;
     }
-    remove_widgets(|folder| !files.iter().any(|(f, _)| f.starts_with(folder)));
-    if changed && shell_present() {
+    if plugin {
+        remove_widgets(|folder| !files.iter().any(|(f, _)| f.starts_with(folder)));
+    }
+    if changed && plugin {
         // The shell also watches this folder; this makes it sure and quick.
         let _ = Command::new("omarchy-shell").args(["shell", "rescanPlugins"]).output();
     }
@@ -107,8 +118,13 @@ pub fn uninstall() -> Result<()> {
     if place() != Place::Off {
         set_place(Place::Off)?;
     }
-    for (path, _) in files("") {
+    let ours = !from_repository();
+    for (path, _) in files("", ours) {
         let _ = std::fs::remove_file(path);
+    }
+    if !ours {
+        println!("The plugin is still there; `omarchy plugin remove {ID}` takes it out.");
+        return Ok(());
     }
     remove_widgets(|_| true);
     // Only when nothing else is in it.
@@ -117,7 +133,7 @@ pub fn uninstall() -> Result<()> {
 }
 
 pub fn place() -> Place {
-    std::fs::read(config_home().join("omarchy/shell.json")).ok().and_then(|t| serde_json::from_slice(&t).ok()).map_or(Place::Off, |v| find(&v, &id()))
+    std::fs::read(config_home().join("omarchy/shell.json")).ok().and_then(|t| serde_json::from_slice(&t).ok()).map_or(Place::Off, |v| find(&v, ID))
 }
 
 fn find(shell: &Value, id: &str) -> Place {
@@ -146,16 +162,15 @@ fn omarchy(args: &[&str]) -> Result<()> {
 
 /// Put the icon on the bar, move it, or take it off, the way Omarchy does.
 pub fn set_place(place: Place) -> Result<()> {
-    let id = id();
     let section = match place {
-        Place::Off => return omarchy(&["plugin", "disable", &id]),
+        Place::Off => return omarchy(&["plugin", "disable", ID]),
         Place::Left => "left",
         Place::Center => "center",
         // Beside the tray, with the other tools rather than after the clock and power.
-        Place::Right if omarchy(&["plugin", "enable", &id, "--section", "right", "--after", "omarchy.tray"]).is_ok() => return Ok(()),
+        Place::Right if omarchy(&["plugin", "enable", ID, "--section", "right", "--after", "omarchy.tray"]).is_ok() => return Ok(()),
         Place::Right => "right",
     };
-    omarchy(&["plugin", "enable", &id, "--section", section])
+    omarchy(&["plugin", "enable", ID, "--section", section])
 }
 
 #[cfg(test)]
@@ -191,15 +206,23 @@ mod tests {
 
     #[test]
     fn fills_in_the_plugin() {
-        let all = files("'/home/a b/handsfree'");
-        let get = |end: &str| all.iter().find(|(p, _)| p.ends_with(end)).map(|(_, t)| t.clone());
-        assert!(get("handsfree.desktop").unwrap().contains("Exec=\"/home/a b/handsfree\" app\n"));
-        if let Some(manifest) = get("manifest.json") {
-            let manifest: Value = serde_json::from_str(&manifest).unwrap();
-            assert_eq!(manifest["id"], id());
-            let widget = manifest["entryPoints"]["barWidget"].as_str().unwrap();
-            assert!(get(widget).unwrap().contains(r#"program: "'/home/a b/handsfree'""#));
-            assert!(all.iter().all(|(_, t)| !["@ID@", "@PROGRAM@", "@VERSION@", "@AUTHOR@", "@FOLDER@"].iter().any(|m| t.contains(m))));
-        }
+        let all = files("'/home/a b/handsfree'", true);
+        let get = |end: &str| all.iter().find(|(p, _)| p.ends_with(end)).map(|(_, t)| t.clone()).unwrap();
+        assert!(get("handsfree.desktop").contains("Exec=\"/home/a b/handsfree\" app\n"));
+        let manifest: Value = serde_json::from_str(&get("manifest.json")).unwrap();
+        let widget = get(manifest["entryPoints"]["barWidget"].as_str().unwrap());
+        assert!(widget.contains(r#"program: "'/home/a b/handsfree'""#));
+        assert!(!files("handsfree", false).iter().any(|(p, _)| p.starts_with(dir())));
+    }
+
+    /// Omarchy and plugins.omarchy.org read these straight from the repository.
+    #[test]
+    fn the_repository_is_a_plugin() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
+        assert_eq!((manifest["id"].as_str(), manifest["version"].as_str()), (Some(ID), Some(env!("CARGO_PKG_VERSION"))));
+        assert!(root.join(manifest["entryPoints"]["barWidget"].as_str().unwrap()).is_file());
+        assert!(include_str!("../plugin/BarWidget.qml").contains(&format!("moduleName: \"{ID}\"")));
+        assert!(["README.md", "LICENSE", "preview.png"].iter().all(|f| root.join(f).is_file()));
     }
 }

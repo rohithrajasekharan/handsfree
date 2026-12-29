@@ -5,16 +5,22 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Written by handsfree; `handsfree setup` replaces it.
 BarWidget {
   id: root
-  moduleName: "@ID@"
+  moduleName: "rohith.handsfree"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  readonly property string program: "@PROGRAM@"
+  // `handsfree setup` fills in where it is. Installed as a plugin from its
+  // repository, the widget looks where cargo puts programs.
+  readonly property string program: ""
+  readonly property string find: 'PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; command -v ' + (program || "handsfree") + ' >/dev/null'
+  readonly property string help: "https://github.com/rohithrajasekharan/handsfree#install-it-as-a-plugin"
+
   // off, idle, open, listening, working or waiting: handsfree writes it to a file.
   property string mode: "off"
+  property bool installed: true
+  readonly property string shown: installed || mode !== "off" ? mode : "missing"
   readonly property bool busy: mode === "listening" || mode === "working"
 
   function take(text) {
@@ -24,6 +30,13 @@ BarWidget {
     } catch (e) {
       // Caught halfway through being written; the rest is on its way.
     }
+  }
+
+  // Without the program, any click shows how to get it.
+  function ask(what) {
+    if (!root.bar) return
+    root.bar.run(root.find + " && exec " + (root.program || "handsfree") + " " + what + " || xdg-open " + root.help)
+    look.running = true
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -36,6 +49,14 @@ BarWidget {
     onFileChanged: reload()
   }
 
+  // Once at the start, and again when clicked.
+  Process {
+    id: look
+    running: true
+    command: ["sh", "-c", root.find]
+    onExited: function(code) { root.installed = code === 0 }
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
@@ -46,12 +67,9 @@ BarWidget {
     foreground: root.busy ? Commons.Color.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
     active: root.mode === "waiting"
     dimmed: root.mode === "off"
-    tooltipText: strings.t("tooltip." + root.mode)
+    tooltipText: strings.t("tooltip." + root.shown)
     onPressed: function(mouseButton) {
-      if (!root.bar) return
-      if (mouseButton === Qt.RightButton) root.bar.run(root.program + " toggle")
-      else if (mouseButton === Qt.MiddleButton) root.bar.run(root.program + " stop")
-      else root.bar.run(root.program + " app")
+      root.ask(mouseButton === Qt.RightButton ? "toggle" : mouseButton === Qt.MiddleButton ? "stop" : "app")
     }
   }
 }

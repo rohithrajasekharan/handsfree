@@ -225,7 +225,7 @@ impl App {
             }
         });
         // A moved or updated program needs its launcher entry and plugin to follow.
-        desk.start(|_| Event::Done(setup::program().and_then(|p| plugin::install(&p)).map(|_| "")));
+        desk.start(|_| Event::Done(setup::program().and_then(|p| plugin::refresh(&p)).map(|_| "")));
         let settings = around.settings.clone().unwrap_or_default();
         Self {
             desk,

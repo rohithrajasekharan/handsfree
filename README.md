@@ -11,17 +11,44 @@ written for Hyprland and Omarchy only.
 - "show me where to turn on dark mode"
 - "what's the shortcut to lock the screen?"
 
+![The handsfree app, and the bar you talk or type to](preview.png)
+
 ## Set up
 
-You need Omarchy with Hyprland's Lua config, and Rust to build it.
+You need Omarchy with Hyprland's Lua config, and Rust to build it, which
+`omarchy install dev-env rust` adds. The first build takes several minutes and
+about 3 GB. There are two ways to install it; pick one.
+
+### Install it as a plugin
+
+```sh
+omarchy plugin add https://github.com/rohithrajasekharan/handsfree.git --enable
+cargo install --locked --path ~/.config/omarchy/plugins/rohith.handsfree --target-dir ~/.cache/handsfree-build
+~/.cargo/bin/handsfree setup --dry-run   # shows every line it would write
+~/.cargo/bin/handsfree setup --voice     # leave out --voice if you only want to type
+```
+
+The first line adds the bar icon, which is only a button and changes nothing
+else. The rest builds the program from the same folder and sets it up. You can
+delete `~/.cache/handsfree-build` afterwards.
+
+To update, run `omarchy plugin update rohith.handsfree`, then the `cargo install`
+line and `~/.cargo/bin/handsfree setup` again.
+
+### Or from a clone
 
 ```sh
 git clone https://github.com/rohithrajasekharan/handsfree
 cd handsfree
-cargo install --path .    # the first build takes several minutes and about 3 GB
-handsfree setup --dry-run   # shows every line it would write
-handsfree setup --voice     # leave out --voice if you only want to type
+cargo install --locked --path .
+handsfree setup --dry-run
+handsfree setup --voice
 ```
+
+Here setup adds the bar icon itself, turned off until you choose a place for it in
+the app.
+
+### What setup does
 
 Setup runs your own Hyprland config files to learn your shortcuts, then picks a
 free one for handsfree, SUPER + D if you aren't using it. It never takes over a
@@ -33,12 +60,32 @@ shortcut that's in use unless you name it and add `--replace`. It writes:
 | `~/.config/hypr/autostart.lua` | starts handsfree when you log in |
 | `~/.config/<browser>-flags.conf` | lets handsfree read pages in Chromium browsers (`--no-browser` skips this) |
 | `~/.config/handsfree/config.toml` | handsfree's settings |
-| `~/.config/omarchy/plugins/<you>.handsfree/` | the icon for the Omarchy bar, off until you turn it on |
+| `~/.config/omarchy/plugins/rohith.handsfree/` | the icon for the Omarchy bar, unless you added it as a plugin |
 | `~/.local/share/applications/handsfree.desktop` | Handsfree in the app launcher |
 
 Files that were already there are backed up first, and everything is put back if
-Hyprland reports an error. `handsfree uninstall` takes it all out again. Restart
-your browser once after setup.
+Hyprland reports an error. Restart your browser once after setup.
+
+### Remove it
+
+```sh
+~/.cargo/bin/handsfree uninstall          # stops it and takes its lines out of your config
+omarchy plugin remove rohith.handsfree    # if you added it as a plugin
+cargo uninstall handsfree
+```
+
+Run them in this order. Your settings (`~/.config/handsfree`), what it learned and its
+log (`~/.local/state/handsfree`) and the speech models (`~/.local/share/handsfree`)
+stay until you delete those folders. Remove keys you pasted on the Model page first.
+
+### What it depends on
+
+- **To build:** Rust, the C compiler Omarchy comes with, and the crates in `Cargo.lock`.
+  One of them, `sherpa-onnx-sys`, downloads sherpa-onnx's ready-made library from its
+  [GitHub releases](https://github.com/k2-fsa/sherpa-onnx/releases) and doesn't check it
+  against a checksum. `cargo install` with `--no-default-features` leaves it, and voice, out.
+- **To run:** Hyprland, PipeWire, `wl-clipboard` and `libsecret`, all part of Omarchy.
+- **From the network:** the model you choose, and the speech models if you want voice.
 
 ### Choose a model
 

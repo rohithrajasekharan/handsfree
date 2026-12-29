@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "handsfree"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anthropic",
  "anyhow",

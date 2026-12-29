@@ -1,4 +1,5 @@
 {
+  "tooltip.missing": "The handsfree program isn't installed yet · Click for how",
   "tooltip.off": "Handsfree isn't running · Click to open",
   "tooltip.idle": "Handsfree · Right-click to ask",
   "tooltip.open": "Handsfree · Right-click to close",
