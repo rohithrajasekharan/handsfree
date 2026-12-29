@@ -4,6 +4,9 @@
 //! Looking and moving around needs no asking. What is known to change something
 //! does, and so does whatever can't be told: a control without a name, a button
 //! with an unfamiliar one, a key in an app that doesn't say what has the keyboard.
+//! That something is a link, a menu or an item in a list says nothing about what a
+//! click on it does. So links are gone to by their address, without a click, and the
+//! others ask, except on a few sites known by the address the browser gives.
 //!
 //! A yes is for one [`Action`]: the operation, what it lands on and what goes with
 //! it. It's compared again right before acting, and used once.
@@ -38,13 +41,18 @@ pub struct Action {
     shortcut: Option<(String, String, bool)>,
     /// What has the keyboard in a terminal.
     holds: Holds,
+    /// In a browser, the addresses of the pages that what it lands on is in, from the
+    /// inside out. Empty for the browser's own controls, `None` if that isn't known.
+    pages: Option<Vec<String>>,
+    /// Something else is in the same place, and a click may land on that.
+    covered: bool,
     /// The user named this very action, with no model in between.
     theirs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Spot {
-    Control { id: String, kind: &'static str, name: String, field: Field },
+    Control { id: String, kind: &'static str, name: String, field: Field, to: Option<String> },
     /// Somewhere the app names nothing, and where its window was.
     Bare { at: (i32, i32), window: (i32, i32) },
 }
@@ -78,8 +86,8 @@ impl From<&Node> for Spot {
             _ => Field::Line,
         };
         // A link without an address does something instead, like a button.
-        let kind = if n.kind == "link" && !n.leads { "button" } else { n.kind };
-        Spot::Control { id: n.id.clone(), kind, name: n.name.clone(), field }
+        let kind = if n.kind == "link" && n.address.is_none() { "button" } else { n.kind };
+        Spot::Control { id: n.id.clone(), kind, name: n.name.clone(), field, to: n.address.clone() }
     }
 }
 
@@ -103,9 +111,8 @@ static BUTTONS: LazyLock<Regex> = LazyLock::new(|| {
 static CHAT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)whatsapp|signal|telegram|discord|slack|messenger|messages|gmail|\bmail\b|\binbox\b|outlook|thunderbird|\bteams\b|element|matrix|mattermost|zulip|twitter|/ x$|instagram|linkedin|\bhey\b|proton").unwrap()
 });
-/// Where the microphone and the camera have buttons.
-static CALLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bmeet\b|zoom|jitsi|webex|whereby|facetime|\bcall\b").unwrap());
-static MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)mute|video|volume|screen|picture|photo").unwrap());
+/// Buttons that in a call are for the microphone or the camera.
+static MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)mute|camera|\bmic|^\W*(?:video|audio)\W*$").unwrap());
 /// What a link, a list item or a menu can be called that does more than show something.
 static ACTIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -133,9 +140,15 @@ static BROWSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:ctrl\+(?:[lt
 static STAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+|ctrl\+)*(?:up|down|left|right|home|end)|ctrl\+[ac])$").unwrap());
 /// Editing in a field, where it shows and can be undone.
 static EDITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+)?[^+]|space|(?:shift\+|ctrl\+)*(?:backspace|delete)|ctrl\+[vxzybiu]|ctrl\+shift\+[vz])$").unwrap());
-/// By the app, or by how a site ends its titles.
-static PLAYERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:mpv|vlc|omaview|spotify)$|omaview|youtube\.com|netflix\.com|twitch\.tv|vimeo\.com|disneyplus\.com|primevideo\.com|tv\.apple\.com|open\.spotify\.com").unwrap());
-static PLAYING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[-–—|•] )(?:YouTube|Netflix|Twitch|Vimeo|Prime Video|Apple TV)(?: - [\w ]+)?$").unwrap());
+/// Apps and sites to watch or listen to. A site goes by the address the browser
+/// gives, never by its title, which any page can choose.
+static PLAYERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:mpv|vlc|spotify|(?:.*\.)?omaview)$").unwrap());
+const PLAYER_SITES: &[&str] =
+    &["www.youtube.com", "m.youtube.com", "music.youtube.com", "www.netflix.com", "www.twitch.tv", "vimeo.com", "www.primevideo.com", "www.disneyplus.com", "tv.apple.com", "open.spotify.com"];
+/// Addresses that do something just by being opened.
+static CHANGES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[/?&=](?:(?:log|sign)[-_]?(?:out|off)|(?:un)?subscribe|delete|remove|confirm|verify|activate|deactivate|accept|approve|decline|reject|cancel|revoke|checkout|purchase|buy|pay|transfer|reset|disable|enable|vote|follow|unfollow|join|leave)(?:$|[/?&=#.])").unwrap()
+});
 static PLAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:space|[kjlfmct0-9]|shift\+[np]|comma|period)$").unwrap());
 /// Fields that only look something up, in some of the languages Omarchy speaks.
 static SEARCHES: LazyLock<Regex> = LazyLock::new(|| {
@@ -145,7 +158,6 @@ static SEARCHES: LazyLock<Regex> = LazyLock::new(|| {
 static EDITORS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)omawrite|\bplain\b|gedit|text ?editor|\bkate\b|kwrite|mousepad|libreoffice|soffice|obsidian|typora|\bcode\b|codium|\bzed\b|sublime").unwrap()
 });
-static DOCUMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-–—] Google (?:Docs|Slides)(?: - [\w ]+)?$").unwrap());
 /// Shortcuts that put or take something where there's no telling what it does.
 static HANDLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:paste|cut|\w*recording|microphone|share|eject|disable|laptop display)\b").unwrap());
 /// Fields that look something up to do it.
@@ -164,7 +176,7 @@ impl Action {
             let title = if is_terminal(&w.class) || matches!(cmd, Cmd::Shortcut(_)) { String::new() } else { UNREAD.replace(&title, "").into_owned() };
             (w.address.clone(), w.class.clone(), title)
         });
-        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, holds: Holds::Unknown, theirs: false }
+        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, holds: Holds::Unknown, pages: None, covered: false, theirs: false }
     }
 
     pub fn after(self, typed: &str, sure: bool) -> Self {
@@ -179,6 +191,38 @@ impl Action {
 
     pub fn held_by(self, holds: Holds) -> Self {
         Self { holds, ..self }
+    }
+
+    pub fn within(self, pages: Option<Vec<String>>) -> Self {
+        Self { pages, ..self }
+    }
+
+    pub fn covered(self) -> Self {
+        Self { covered: true, ..self }
+    }
+
+    /// Whether this would really click on something, without asking.
+    pub fn clicks_unasked(&self) -> bool {
+        matches!(self.cmd, Cmd::Click { .. }) && self.follows().is_none() && self.effect() == Effect::Looks
+    }
+
+    /// Whether knowing the page could show that this is harmless.
+    pub fn depends_on_the_page(&self) -> bool {
+        !self.theirs && self.pages.is_none() && self.is_web() && !matches!(self.on.first(), Some(Spot::Bare { .. })) && self.effect() == Effect::Unclear
+    }
+
+    /// The address to go to instead of clicking a link, since what a click does is up
+    /// to the page's script. Going there is no more than opening an address.
+    pub fn follows(&self) -> Option<&str> {
+        let Cmd::Click { button: Button::Left | Button::Middle, count: 0 | 1, .. } = &self.cmd else { return None };
+        let Some(Spot::Control { kind: "link", name, to: Some(to), .. }) = self.on.first() else { return None };
+        let page = self.pages.as_ref()?.last()?;
+        // A web app has no address bar. What isn't on its site opens in the browser anyway.
+        let can = apps::is_browser(&self.class) || self.is_web() && host(to) != host(page);
+        // On these the click itself is known to go there.
+        let clicked = self.plays() && is_player(to);
+        let odd = to.len() > 1000 || to.contains(|c: char| c.is_whitespace() || c.is_control()) || is_near(host(to)) && host(to) != host(page);
+        (can && !odd && !clicked && !self.theirs && !name.is_empty() && !does(name) && !BUTTONS.is_match(name) && !changes(to)).then_some(to)
     }
 
     pub fn depends_on(&self) -> Option<Needs> {
@@ -271,10 +315,15 @@ impl Action {
                 Some((_, _, true)) => Looks,
                 _ => Unclear,
             },
-            Cmd::Open(what) if starts(what) => Unclear,
+            Cmd::Open(what) if starts(what) || what.contains("://") && changes(what) => Unclear,
             // Keys nobody has on a keyboard, for whatever they do.
             Cmd::Type(text) if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r')) => Unclear,
-            Cmd::Click { button, .. } => self.pressing(focus, *button),
+            Cmd::Click { .. } if self.follows().is_some() => Looks,
+            Cmd::Click { button, count, .. } => match self.pressing(focus, *button) {
+                // The second one may go to what the first brought up.
+                Looks if self.covered || *count > 1 && field == Field::No => Unclear,
+                effect => effect,
+            },
             Cmd::Drag(..) => match self.on.get(1) {
                 Some(Spot::Control { name, .. }) if BIN.is_match(name) => Acts,
                 _ => Unclear,
@@ -320,24 +369,21 @@ impl Action {
 
     /// What clicking a control does, or pressing it with a key.
     fn pressing(&self, spot: Option<&Spot>, button: Button) -> Effect {
-        let Some(Spot::Control { kind, name, field, .. }) = spot else { return Effect::Unclear };
-        let does = || ACTIONS.is_match(name) && name.split_whitespace().count() <= 5;
+        let Some(Spot::Control { kind, name, field, to, .. }) = spot else { return Effect::Unclear };
         match *kind {
             // A middle click pastes there.
             _ if *field != Field::No => if button == Button::Middle { Effect::Unclear } else { Effect::Looks },
+            // A song or a film can be called anything, but these sites' links only go there.
+            "link" if self.plays() && !name.is_empty() && to.as_ref().is_some_and(|to| is_player(to) && !changes(to)) => Effect::Looks,
             _ if BUTTONS.is_match(name) => Effect::Acts,
-            _ if name.is_empty() => Effect::Unclear,
-            // Songs and films can be called anything.
-            "link" if self.plays() => Effect::Looks,
-            "link" | "heading" | "tab" | "combobox" | "menu" | "listitem" | "treeitem" | "cell" if does() => Effect::Unclear,
-            "link" => Effect::Looks,
-            _ if button == Button::Middle => Effect::Unclear,
-            // These show or pick something. What's done with it comes after.
-            "heading" | "tab" | "combobox" | "menu" | "listitem" | "treeitem" | "cell" => Effect::Looks,
-            "checkbox" | "radio" | "switch" => Effect::Unclear,
-            // Here that's someone's microphone or camera.
-            _ if (self.is_chat() || CALLS.is_match(&self.title) || CALLS.is_match(&self.class)) && MEDIA.is_match(name) => Effect::Unclear,
-            _ if only_shows(name) => Effect::Looks,
+            _ if name.is_empty() || button == Button::Middle => Effect::Unclear,
+            // The row of tabs is the browser's own. One in a page is whatever that makes of it.
+            "tab" if apps::is_browser(&self.class) && self.pages.as_ref().is_some_and(Vec::is_empty) => Effect::Looks,
+            "tab" | "slider" if self.plays() && !does(name) => Effect::Looks,
+            // Elsewhere that may be someone's microphone or camera.
+            "button" | "toggle" if MEDIA.is_match(name) && !self.plays() => Effect::Unclear,
+            "button" | "toggle" if only_shows(name) => Effect::Looks,
+            // Links, menus, items, cells and the rest can do anything, whatever they're called.
             _ => Effect::Unclear,
         }
     }
@@ -391,6 +437,7 @@ impl Action {
         };
         let what = match &self.cmd {
             Cmd::Shell(command) => format!("Run `{command}`"),
+            Cmd::Click { .. } if self.follows().is_some() => format!("Open {}", self.follows().unwrap_or_default()),
             Cmd::Click { button, count, .. } => {
                 let how = match (button, count) {
                     (Button::Right, _) => "Right-click",
@@ -437,23 +484,36 @@ impl Action {
     }
 
     /// Why it's asked, when the action itself doesn't show that.
-    fn why(&self) -> Option<&'static str> {
+    fn why(&self) -> Option<String> {
         let unnamed = |s: Option<&Spot>| !matches!(s, Some(Spot::Control { name, .. }) if !name.is_empty());
         match &self.cmd {
             _ if self.effect() != Effect::Unclear => None,
-            Cmd::Click { .. } if unnamed(self.on.first()) => Some("The app doesn't say what that does."),
-            Cmd::Key(_) | Cmd::Type(_) if self.on.is_empty() && !is_terminal(&self.class) => Some("The app doesn't say what has the keyboard, so it could do anything there."),
+            Cmd::Click { .. } if self.covered => Some("Something else is in the same place, and the click may land on that.".into()),
+            Cmd::Click { .. } if unnamed(self.on.first()) => Some("The app doesn't say what that does.".into()),
+            Cmd::Click { .. } => match self.on.first() {
+                Some(Spot::Control { to: Some(to), .. }) if to.len() > 300 => Some(format!("It has a long address on {}.", host(to))),
+                Some(Spot::Control { to: Some(to), .. }) => Some(format!("Its address is {to}")),
+                _ => None,
+            },
+            Cmd::Key(_) | Cmd::Type(_) if self.on.is_empty() && !is_terminal(&self.class) => Some("The app doesn't say what has the keyboard, so it could do anything there.".into()),
             _ => None,
         }
     }
 
     fn is_editor(&self) -> bool {
-        if self.is_web() { DOCUMENTS.is_match(&self.title) } else { EDITORS.is_match(&self.class) }
+        let document = |page: &String| ["/document/", "/presentation/"].iter().any(|kind| page.strip_prefix("https://docs.google.com").is_some_and(|rest| rest.starts_with(kind)));
+        if self.is_web() { self.on_pages(document) } else { EDITORS.is_match(&self.class) }
     }
 
     /// Whether it's something to watch or listen to.
     fn plays(&self) -> bool {
-        PLAYERS.is_match(&self.class) || self.is_web() && PLAYING.is_match(&self.title)
+        if self.is_web() { self.on_pages(|page| is_player(page)) } else { PLAYERS.is_match(&self.class) }
+    }
+
+    /// Whether it's in a page, and that and every page around it are like this. One
+    /// that's shown in another could have that one's controls on top.
+    fn on_pages(&self, like: impl Fn(&String) -> bool) -> bool {
+        self.pages.as_ref().is_some_and(|pages| !pages.is_empty() && pages.iter().all(like))
     }
 
     fn is_web(&self) -> bool {
@@ -476,6 +536,40 @@ impl Action {
 
     fn is_chat(&self) -> bool {
         CHAT.is_match(&self.class) || CHAT.is_match(&self.title)
+    }
+}
+
+/// Whether a name says that it does something. Titles of pages can start like that too, but are longer.
+fn does(name: &str) -> bool {
+    ACTIONS.is_match(name) && name.split_whitespace().count() <= 5
+}
+
+/// The site in an address, without a port.
+fn host(address: &str) -> &str {
+    let rest = address.split_once("://").map_or("", |(_, rest)| rest);
+    let site = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let site = site.rsplit('@').next().unwrap_or(site);
+    if site.starts_with('[') { site.split_inclusive(']').next().unwrap_or(site) } else { site.split(':').next().unwrap_or(site) }
+}
+
+fn is_player(address: &str) -> bool {
+    address.starts_with("https://") && PLAYER_SITES.contains(&host(address))
+}
+
+/// Whether opening an address may be all it takes to change something.
+fn changes(address: &str) -> bool {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    rest.find(['/', '?', '#']).is_some_and(|at| CHANGES.is_match(&rest[at..]))
+}
+
+/// Whether a site is on this computer or in the user's own network, like a router. Other
+/// pages have no business sending someone there.
+fn is_near(host: &str) -> bool {
+    use std::net::IpAddr;
+    match host.trim_matches(['[', ']']).parse() {
+        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local() || ip.to_ipv4_mapped().is_some(),
+        Err(_) => !host.contains('.') || [".local", ".localhost", ".lan", ".internal", ".home.arpa"].iter().any(|end| host.ends_with(end)),
     }
 }
 
@@ -608,11 +702,19 @@ mod tests {
     }
 
     fn control(kind: &'static str, name: &str, field: Field) -> Vec<Spot> {
-        vec![Spot::Control { id: "e1".into(), kind, name: name.into(), field }]
+        vec![Spot::Control { id: "e1".into(), kind, name: name.into(), field, to: None }]
     }
 
     fn button(id: &str, name: &str) -> Vec<Spot> {
-        vec![Spot::Control { id: id.into(), kind: "button", name: name.into(), field: Field::No }]
+        vec![Spot::Control { id: id.into(), kind: "button", name: name.into(), field: Field::No, to: None }]
+    }
+
+    fn link(name: &str, to: &str) -> Vec<Spot> {
+        vec![Spot::Control { id: "e1".into(), kind: "link", name: name.into(), field: Field::No, to: Some(to.into()) }]
+    }
+
+    fn pages(all: &[&str]) -> Option<Vec<String>> {
+        Some(all.iter().map(|p| p.to_string()).collect())
     }
 
     /// With a shell waiting, if it's a terminal, and nothing known about what has the keyboard if not.
@@ -710,11 +812,88 @@ mod tests {
         assert!(act("key Return", "shop", "Kettles", "").question().contains("doesn't say what has the keyboard"));
         assert!(on("key Down", "shop", "Kettles", control("slider", "Price", Field::No)).needs_asking());
         assert!(asks("key space", "chromium", "Cats - YouTube", ""));
+        // The second click of two may go to what the first one brought up.
+        assert!(on("click e1 double", "shop", "Kettles", button("e1", "Close")).needs_asking());
+        assert!(on("click e1", "shop", "Kettles", button("e1", "Close")).covered().needs_asking());
+    }
+
+    #[test]
+    fn what_a_control_is_does_not_say_what_a_click_does() {
+        for kind in ["link", "menu", "menuitem", "listitem", "treeitem", "cell", "heading", "tab", "combobox", "slider", "radio"] {
+            for name in ["Close", "Kettle 3", "File"] {
+                let click = on("click e1", "shop", "Kettles", control(kind, name, Field::No));
+                assert!(click.needs_asking() && !click.clone().by_the_user().needs_asking(), "{kind} {name}");
+                assert!(on("click e1", "chromium", "Kettles", control(kind, name, Field::No)).within(pages(&["https://shop.example/"])).needs_asking(), "{kind} {name}");
+                assert!(on("key Return", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name}");
+            }
+        }
+        // The browser's own row of tabs is not a page's.
+        let tab = |within| on("click e1", "chromium", "Kettles", control("tab", "Kettles", Field::No)).within(within).needs_asking();
+        assert!(!tab(pages(&[])) && tab(None) && tab(pages(&["https://shop.example/"])));
+        assert!(on("click e1", "shop", "Kettles", control("tab", "Kettles", Field::No)).within(pages(&[])).needs_asking());
+    }
+
+    #[test]
+    fn a_link_is_gone_to_and_not_clicked() {
+        let page = || pages(&["https://shop.example/kettles"]);
+        let click = |cmd: &str, class: &str, name: &str, to: &str| on(cmd, class, "Kettles", link(name, to)).within(page());
+        let two = click("click e1", "chromium", "Kettle two", "https://shop.example/two");
+        assert_eq!((two.follows(), two.needs_asking()), (Some("https://shop.example/two"), false));
+        assert_eq!(two.question(), "Open https://shop.example/two");
+        // A key on it is a click, and so is one where the page isn't known.
+        assert!(click("key Return", "chromium", "Kettle two", "https://shop.example/two").needs_asking());
+        assert!(on("click e1", "chromium", "Kettles", link("Kettle two", "https://shop.example/two")).needs_asking());
+        // An address can do something all by itself, and so can what the link says it does.
+        for (name, to) in [
+            ("Kettle two", "https://shop.example/logout"), ("Kettle two", "https://shop.example/cart?action=delete&id=1"), ("Kettle two", "https://shop.example/#/delete"), ("Here", "https://shop.example/confirm?token=1"),
+            ("Confirm subscription", "https://shop.example/x"), ("Unsubscribe from this list, now and for good", "https://shop.example/x"), ("", "https://shop.example/x"),
+            ("Kettle two", "http://192.168.1.1/reboot"), ("Kettle two", "http://localhost:8080/"), ("Kettle two", "http://router/"), ("Kettle two", "http://[::1]/"), ("Kettle two", "https://shop.example/a b"),
+        ] {
+            let click = click("click e1", "chromium", name, to);
+            assert!(click.follows().is_none() && click.needs_asking(), "{name:?} {to}");
+        }
+        assert!(click("click e1", "chromium", "How to delete a file", "https://shop.example/how-to-delete-a-file").needs_asking());
+        assert!(!click("click e1", "chromium", "Files", "https://shop.example/how-to-delete-a-file").needs_asking());
+        assert!(asks("open https://shop.example/logout", "foot", "~", "") && !asks("open https://shop.example/two", "foot", "~", ""));
+        // A web app has no address bar. Links to elsewhere open in the browser.
+        let app = "chrome-shop.example__-Default";
+        assert!(click("click e1", app, "Kettle two", "https://shop.example/two").needs_asking());
+        assert!(!click("click e1", app, "Contact", "https://other.example/").needs_asking());
+        let question = click("click e1", app, "Kettle two", "https://shop.example/two").question();
+        assert_eq!(question, "Click “Kettle two” in Kettles\n\nIts address is https://shop.example/two");
+        // Someone who says what to click gets just that.
+        assert!(two.by_the_user().follows().is_none());
+    }
+
+    #[test]
+    fn a_site_is_known_by_its_address_not_its_title() {
+        let tube = "https://www.youtube.com/results?search_query=cats";
+        let song = |within| on("click e1", "chrome-youtube.com__-Default", "Cats - YouTube", link("Start Me Up", "https://www.youtube.com/watch?v=1")).within(within);
+        assert!(song(pages(&[tube])).clicks_unasked());
+        for other in [None, pages(&[]), pages(&["https://evil.example/www.youtube.com/"]), pages(&["https://www.youtube.com.evil.example/"]), pages(&["https://www.youtube.com@evil.example/"]), pages(&["http://www.youtube.com/"]), pages(&[tube, "https://evil.example/"])] {
+            assert!(song(other.clone()).needs_asking() || song(other.clone()).follows().is_some(), "{other:?}");
+            assert!(!song(other).clicks_unasked());
+        }
+        let key = |within| on("key k", "chromium", "Cats - YouTube", vec![]).within(within).needs_asking();
+        assert!(!key(pages(&[tube])) && key(None) && key(pages(&["https://evil.example/"])));
+        let item = on("click e1", "chromium", "Cats - YouTube", control("menuitem", "Not interested", Field::No)).within(pages(&[tube]));
+        assert!(item.needs_asking());
+        let lines = |page: &str| on(r#"type "One\nTwo\n""#, "chromium", "Notes - Google Docs", control("entry", "Document content", Field::Text)).within(pages(&[page])).needs_asking();
+        assert!(!lines("https://docs.google.com/document/d/1/edit") && lines("https://docs.google.com/forms/d/1") && lines("https://evil.example/document/"));
+    }
+
+    #[test]
+    fn reads_the_site_in_an_address() {
+        assert_eq!(host("https://a.example:8080/x?y#z"), "a.example");
+        assert_eq!(host("https://user:pw@a.example/x@y"), "a.example");
+        assert_eq!(host("http://[::1]:80/"), "[::1]");
+        assert_eq!(host("nonsense"), "");
+        assert!(is_near("10.0.0.1") && is_near("printer.local") && is_near("[fe80::1]") && !is_near("example.com") && !is_near("8.8.8.8"));
     }
 
     #[test]
     fn looking_around_does_not_ask() {
-        for (kind, name) in [("link", "Contact us"), ("link", "How to add a kettle to your kitchen"), ("tab", "Details"), ("listitem", "Kettle 3"), ("menu", "File"), ("combobox", "Sort by"), ("button", "Close"), ("button", "Next slide"), ("button", "Pause (k)"), ("button", "Play Any Song At All"), ("button", "Show more"), ("button", "Skip Ad"), ("button", "Page 2"), ("button", "Not now")] {
+        for (kind, name) in [("button", "Close"), ("button", "Next slide"), ("button", "Pause (k)"), ("button", "Play Any Song At All"), ("button", "Show more"), ("button", "Skip Ad"), ("button", "Page 2"), ("button", "Not now"), ("toggle", "Show sidebar")] {
             assert!(!on("click e1", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name:?}");
         }
         for cmd in ["key Escape", "key Tab", "key Down", "key ctrl+Page_Down", "key ctrl+c", "key XF86AudioPlay", "key f11"] {
@@ -727,11 +906,7 @@ mod tests {
             assert!(!on(cmd, "signal", "Sam", control("entry", "Message", Field::Text)).needs_asking(), "{cmd}");
         }
         assert!(!on(r#"type "One\nTwo\n""#, "org.gnome.TextEditor", "Notes", control("text", "", Field::Text)).needs_asking());
-        assert!(!asks("key k", "chromium", "Cats - YouTube", "") && !asks("key space", "mpv", "Cats", ""));
-        // A film can be called anything, and a link to one is still a link.
-        assert!(!on("click e1", "chromium", "Cats - YouTube", control("link", "Start Me Up", Field::No)).needs_asking());
-        // The title is the page's to choose, so it has to end the way that site's do.
-        assert!(asks("key k", "chromium", "YouTube tips - Mail", ""));
+        assert!(!asks("key space", "mpv", "Cats", ""));
     }
 
     #[test]
@@ -748,9 +923,10 @@ mod tests {
 
     #[test]
     fn in_a_call_the_same_words_mean_more() {
-        let click = |title: &str, name: &str| on("click e1", "chromium", title, button("e1", name)).needs_asking();
-        assert!(!click("Cats - YouTube", "Unmute") && click("Meet - abc", "Unmute") && click("Weekly | Zoom", "Video"));
-        assert!(!click("Meet - abc", "Show more"));
+        let click = |page: &str, name: &str| on("click e1", "chromium", "Talk", button("e1", name)).within(pages(&[page])).needs_asking();
+        let (tube, call) = ("https://www.youtube.com/watch?v=1", "https://talk.example/room");
+        assert!(!click(tube, "Unmute") && click(call, "Unmute") && click(call, "Video") && click(call, "Turn on camera"));
+        assert!(!click(call, "Show more"));
     }
 
     #[test]

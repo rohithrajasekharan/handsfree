@@ -260,20 +260,27 @@ its own earlier tools, not times that could be compared with these.
   as its own and approve nothing. If a question is too long to show in full, the action
   isn't done.
 - What the model may do without asking is a fixed list: open apps, addresses and files
-  that aren't programs, follow links, pick, open and close tabs, pick list items, scroll,
-  move around with keys, write in a field, press Enter in a search field, use Omarchy's
-  own shortcuts except those that paste, record, share or switch something off, and
-  press buttons whose English name says they only show, close or play something, such as
-  "Next", "Close" or "Show more".
-- Everything else asks first: buttons with any other name or in another language, links
-  that lead nowhere or are called something like "Confirm", switches, controls and places
-  without a name, dragging, other keys, your own shortcuts that do more than open an
-  app, and keys for a program in a terminal. So does an app that doesn't say what has
-  the keyboard, except for keys that only move around.
+  that aren't programs, go to where a link in a browser leads, pick, open and close the
+  browser's tabs, scroll, move around with keys, write in a field, press Enter in a
+  search field, use Omarchy's own shortcuts except those that paste, record, share or
+  switch something off, and press buttons whose English name says they only show, close
+  or play something, such as "Next", "Close" or "Show more".
+- It doesn't click a link for that, because a page can make a click do anything. It
+  reads the link's address from the browser and types it into the address bar. An
+  address that looks like it does something, such as `/logout` or `/delete`, asks first.
+- Everything else asks first: menus, list items, table cells, headings, a page's own
+  tabs, switches and choices, whatever they're called, buttons with any other name or in
+  another language, controls and places without a name, anything that something else is
+  on top of, dragging, other keys, your own shortcuts that do more than open an app, and
+  keys for a program in a terminal. So does an app that doesn't say what has the
+  keyboard, except for keys that only move around.
+- On YouTube, Netflix, Twitch, Vimeo, Prime Video, Disney+, Apple TV and Spotify it does
+  click links to the same sites, tabs and sliders, and uses the keys for playing. It
+  knows them by the address the browser gives, not by a title, which any page can choose.
 - What you name yourself, in words it understands without the model, such as "click
   Next" or "type hello", is done at once unless it's known to send, buy or delete.
-- It goes by what the app or page says. One that calls its buy button "Next page", or
-  buys when a link is followed, isn't seen through.
+- For buttons and search fields it goes by the name an app or page gives them. One that
+  calls its buy button "Next page" isn't seen through.
 - Commands that only look, such as `ls`, `cat` and `git status`, run at once.
   Any other command, in a shell or typed into a terminal, is shown in full and
   waits for your answer: Enter or Escape, or say "yes" or "no". Only what you say

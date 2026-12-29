@@ -21,6 +21,9 @@ const ROOT: &str = "/org/a11y/atspi/accessible/root";
 
 pub const PASSWORD: u32 = 40;
 const WEB_PAGE: u32 = 95;
+const FRAME: u32 = 23;
+const WINDOW: u32 = 69;
+const APPLICATION: u32 = 75;
 /// Role number and the word the model sees.
 const ROLES: &[(u32, &str)] = &[
     (7, "checkbox"),
@@ -74,8 +77,8 @@ pub struct Node {
     /// Layout coordinates: x, y, width, height.
     pub rect: (i32, i32, i32, i32),
     states: u64,
-    /// For a link, whether it has an address to go to. One without is a button by another name.
-    pub leads: bool,
+    /// Where a link goes, as the browser has it. One without is a button by another name.
+    pub address: Option<String>,
     /// What the app's own numbers have to be divided by.
     scale: f64,
 }
@@ -238,7 +241,7 @@ impl A11y {
             if kind == "text" && !editable {
                 continue;
             }
-            nodes.push(Node { id: self.id(r), role, kind, name, rect: (wx + x, wy + y, w, h), states, leads: false, scale });
+            nodes.push(Node { id: self.id(r), role, kind, name, rect: (wx + x, wy + y, w, h), states, address: None, scale });
         }
         crate::trace!("{} usable, {:?} with details", nodes.len(), started.elapsed());
         // Reading order, treating things within half a line as the same row.
@@ -266,10 +269,59 @@ impl A11y {
         Ok(Node { name, states, rect: (window.at.0 + x, window.at.1 + y, w, h), ..node.clone() })
     }
 
-    /// Whether a link has somewhere to go. If the app doesn't say, it hasn't.
-    pub async fn leads(&self, link: &Node) -> bool {
-        let look = async { leads(self.bus().await.ok()?, &self.reference(link).ok()?, link.kind).await.then_some(()) };
-        tokio::time::timeout(PATIENCE, look).await.is_ok_and(|found| found.is_some())
+    /// Where a link goes, if it goes anywhere.
+    pub async fn address(&self, link: &Node) -> Option<String> {
+        let look = async { address(self.bus().await.ok()?, &self.reference(link).ok()?, link.kind).await };
+        tokio::time::timeout(PATIENCE, look).await.ok()?
+    }
+
+    /// The addresses of the pages a control is in, from the inside out: one in a
+    /// frame is in two. None at all means it's the browser's own. The browser
+    /// says so, not the page, which can only choose its title.
+    pub async fn pages(&self, node: &Node) -> Result<Vec<String>> {
+        let look = async {
+            let bus = self.bus().await?;
+            let mut pages = Vec::new();
+            for (r, role) in around(bus, self.reference(node)?).await? {
+                if role == WEB_PAGE {
+                    pages.push(page_address(bus, &r).await?);
+                }
+            }
+            Ok(pages)
+        };
+        tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say where that is")?
+    }
+
+    /// What a control is in, by id, from the inside out.
+    pub async fn around(&self, node: &Node) -> Result<Vec<String>> {
+        let look = async { anyhow::Ok(around(self.bus().await?, self.reference(node)?).await?.iter().map(|(r, _)| self.id(r)).collect()) };
+        tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say where that is")?
+    }
+
+    /// Whether something that has nothing to do with this control is in the same
+    /// place, like a menu that opened over it. A click may land on that instead.
+    pub async fn is_covered(&self, node: &Node, at: (f64, f64), window: &Window) -> Result<bool> {
+        let nodes = self.controls(window).await?;
+        let around = self.around(node).await?;
+        for other in nodes.iter().filter(|n| n.covers(at) && n.id != node.id && !around.contains(&n.id)) {
+            if !self.around(other).await?.contains(&node.id) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The address of the page a window shows.
+    pub async fn page(&self, window: &Window) -> Result<String> {
+        let look = async {
+            let bus = self.bus().await?;
+            let app = self.app_for(bus, window.pid).await?;
+            let frame = self.frame(bus, &app, &window.title).await?;
+            // The ones in frames come after the one they're in.
+            let pages = find(bus, &frame, &[WEB_PAGE], SEEN).await?;
+            page_address(bus, pages.first().context("no page is showing")?).await
+        };
+        tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say what it shows")?
     }
 
     /// The control that has the keyboard, even one that's too small or too far
@@ -299,9 +351,9 @@ impl A11y {
             let Some(i) = secret.or(found.len().checked_sub(1)) else { return Ok(None) };
             let (r, role) = (&found[i], *roles[i].as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?);
             let kind = ROLES.iter().find(|(n, _)| *n == role).context("an unknown kind of control")?.1;
-            let (states, rect, name, leads) = tokio::join!(states(bus, r), extents(bus, r), property(bus, r, "Name"), leads(bus, r, kind));
+            let (states, rect, name, address) = tokio::join!(states(bus, r), extents(bus, r), property(bus, r, "Name"), address(bus, r, kind));
             let (x, y, w, h) = rect.unwrap_or_default();
-            anyhow::Ok(Some(Node { id: self.id(r), role, kind, name: tidy(&name.unwrap_or_default()), rect: (window.at.0 + x, window.at.1 + y, w, h), states: states?, leads, scale: 1.0 }))
+            anyhow::Ok(Some(Node { id: self.id(r), role, kind, name: tidy(&name.unwrap_or_default()), rect: (window.at.0 + x, window.at.1 + y, w, h), states: states?, address, scale: 1.0 }))
         };
         tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say what has the keyboard")?
     }
@@ -439,13 +491,52 @@ async fn extents(bus: &Connection, r: &Ref) -> Result<(i32, i32, i32, i32)> {
     Ok(rect.0)
 }
 
-/// Whether a link has somewhere to go, not just something it does.
-async fn leads(bus: &Connection, r: &Ref, kind: &str) -> bool {
-    kind == "link" && call::<_, String>(bus, r, "org.a11y.atspi.Hyperlink", "GetURI", &(0i32,)).await.is_ok_and(|to| is_place(&to))
+async fn parent(bus: &Connection, r: &Ref) -> Result<Ref> {
+    let reply = bus
+        .call_method(Some(r.0.as_str()), &r.1, Some("org.freedesktop.DBus.Properties"), "Get", &("org.a11y.atspi.Accessible", "Parent"))
+        .await?;
+    let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
+    Ok(Ref::try_from(value)?)
+}
+
+/// A control and everything it's in, up to its window.
+async fn around(bus: &Connection, from: Ref) -> Result<Vec<(Ref, u32)>> {
+    let mut found = Vec::new();
+    let mut at = from;
+    for _ in 0..200 {
+        let (role, up) = tokio::join!(role(bus, &at), parent(bus, &at));
+        let role = role?;
+        found.push((at, role));
+        if [FRAME, WINDOW, APPLICATION].contains(&role) {
+            return Ok(found);
+        }
+        at = up?;
+    }
+    anyhow::bail!("it's in no window")
+}
+
+async fn page_address(bus: &Connection, page: &Ref) -> Result<String> {
+    // Chromium's name for it, then Firefox's.
+    for name in ["URI", "DocURL"] {
+        if let Ok(address) = call::<_, String>(bus, page, "org.a11y.atspi.Document", "GetAttributeValue", &(name,)).await
+            && !address.is_empty()
+        {
+            return Ok(address);
+        }
+    }
+    anyhow::bail!("the browser doesn't say which page that is")
+}
+
+/// Where a link goes. Some only do something, and have no address or a stand-in for one.
+async fn address(bus: &Connection, r: &Ref, kind: &str) -> Option<String> {
+    if kind != "link" {
+        return None;
+    }
+    call::<_, String>(bus, r, "org.a11y.atspi.Hyperlink", "GetURI", &(0i32,)).await.ok().filter(|to| is_place(to))
 }
 
 fn is_place(address: &str) -> bool {
-    ["https://", "http://", "file:///"].iter().any(|s| address.starts_with(s)) && !address.ends_with('#')
+    (address.starts_with("https://") || address.starts_with("http://")) && !address.ends_with('#')
 }
 
 async fn property(bus: &Connection, r: &Ref, name: &str) -> Result<String> {
@@ -538,7 +629,7 @@ mod tests {
     #[test]
     fn a_link_without_an_address_leads_nowhere() {
         assert!(is_place("https://example.com/a#part") && is_place("http://example.com/"));
-        assert!(!is_place("") && !is_place("https://example.com/#") && !is_place("javascript:void(0)"));
+        assert!(!is_place("") && !is_place("https://example.com/#") && !is_place("javascript:void(0)") && !is_place("file:///etc/passwd"));
     }
 
     #[test]
@@ -550,7 +641,7 @@ mod tests {
             name: name.into(),
             rect: (0, 0, 10, 10),
             states: (editable as u64) << state::EDITABLE,
-            leads: false,
+            address: None,
             scale: 1.0,
         };
         let found = |nodes: &[Node]| search_box(nodes).map(|n| n.id.clone());
