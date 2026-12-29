@@ -1,0 +1,8 @@
+{
+  "tooltip.off": "Omadive isn't running · Click to open",
+  "tooltip.idle": "Omadive · Right-click to ask",
+  "tooltip.open": "Omadive · Right-click to close",
+  "tooltip.listening": "Omadive is listening · Right-click to close",
+  "tooltip.working": "Omadive is working · Right-click to close",
+  "tooltip.waiting": "Omadive needs an answer"
+}

@@ -1,0 +1,272 @@
+# omadive
+
+Say or type what you want, and it happens on your Omarchy desktop. Press the
+shortcut, ask, and omadive opens apps, clicks, types, scrolls and points things
+out while you watch. It is one Rust program inspired by OpenAI's Skydive, and
+written for Hyprland and Omarchy only.
+
+- "go to workspace 3 and open the terminal"
+- "open youtube and search for rust tutorials"
+- "set To to sam@example.com, write that I'm running late, and save the draft"
+- "show me where to turn on dark mode"
+- "what's the shortcut to lock the screen?"
+
+## Set up
+
+You need Omarchy with Hyprland's Lua config, and Rust to build it.
+
+```sh
+cargo install --path .
+omadive setup --dry-run   # shows every line it would write
+omadive setup --voice     # leave out --voice if you only want to type
+```
+
+Setup runs your own Hyprland config files to learn your shortcuts, then picks a
+free one for omadive, SUPER + D if you aren't using it. It never takes over a
+shortcut that's in use unless you name it and add `--replace`. It writes:
+
+| File | What |
+|---|---|
+| `~/.config/hypr/bindings.lua` | the shortcut |
+| `~/.config/hypr/autostart.lua` | starts omadive when you log in |
+| `~/.config/<browser>-flags.conf` | lets omadive read pages in Chromium browsers (`--no-browser` skips this) |
+| `~/.config/omadive/config.toml` | omadive's settings |
+| `~/.config/omarchy/plugins/<you>.omadive/` | the icon for the Omarchy bar, off until you turn it on |
+| `~/.local/share/applications/omadive.desktop` | Omadive in the app launcher |
+
+Files that were already there are backed up first, and everything is put back if
+Hyprland reports an error. `omadive uninstall` takes it all out again. Restart
+your browser once after setup.
+
+For the model, omadive uses the Claude API if it finds a key or sign-in, and
+your signed-in Claude Code otherwise:
+
+```sh
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+## The app
+
+Open **Omadive** from the app launcher, or run `omadive`. Every change is saved
+and used at once.
+
+| Page | What's on it |
+|---|---|
+| General | start and stop omadive, change the shortcut by pressing it, put an icon on the left, center or right of the Omarchy bar, start at login |
+| Model | Claude Code or the Claude API, which model, how hard it works, and a button that times it |
+| Voice | download the speech model, pick a microphone, and a test that shows whether it hears you and not your speakers |
+| Safety | how long it waits for an answer, and the apps it never looks at |
+| Your config | everything it read from your Omarchy and Hyprland files, searchable |
+
+The bar icon is an Omarchy plugin. Click it for the app, right-click to talk or
+type, middle-click to stop. It turns into a microphone while omadive listens,
+and a question mark when it needs an answer. `omarchy plugin` and `omarchy bar`
+work on it like on any other.
+
+## Sites and web apps
+
+A site you've installed as an Omarchy web app opens there, searches included.
+"Search YouTube for rust tutorials" goes to your YouTube app, and uses the
+search box of its window if one is open. Sites without a web app open in your
+browser, and so does anything you ask for "in the browser". A web app you add
+or remove counts from your next request.
+
+"Open" and a name means something you have installed, web apps included, so
+"open maps" is your Google Maps web app, and a slightly misheard name still finds
+its app.
+
+## Learning
+
+When a request was misheard but omadive worked out what you meant, or you said or
+typed it again, it remembers those words for next time. Saying "no" right after
+makes it forget. In a test with generated voices this got 2 to 3 more requests in
+100 right without the model, so it's a help, not a cure. The speech models
+themselves don't change.
+
+It keeps this in `~/.local/state/omadive/learned.json`, readable only by you:
+only the words of short requests that turned out to open or do something, never
+sound. The Voice page has a switch for it and a button to forget everything.
+
+## Use
+
+| | |
+|---|---|
+| Your shortcut | open omadive; press it again to close it, which also stops a run |
+| Escape twice | stop a run, and stay open |
+| Move the mouse | omadive pauses, and goes on when you let go |
+| Click the bar during a run | add or correct something |
+| Click the square, or say "stop" | stop, and stay open |
+| Click the bar between requests | type the next one; click a window to give the keyboard back |
+| Ctrl + , | your current config |
+| Ctrl + R | read the config files again |
+
+It stays open between requests, listening for the next one, and moves to the
+monitor you're on when you make one. The words it hears aren't shown: they're
+often slightly wrong while what you meant is understood. It closes by itself
+when the screen locks.
+
+**One after another.** You don't have to wait for a request to finish. A new one
+said meanwhile ("open a new tab", "go to Google Slides") is done next, in order,
+and the bar shows how many are waiting. Anything else you say, like "the second
+one", is taken as a correction of the current request. "Stop" ends it and drops
+the ones waiting. "Do that again" repeats the last request.
+
+**Pauses.** "Open…" and a second later "…new tab" is one request. If the rest
+doesn't come within a few seconds, omadive drops it.
+
+**In the browser** these need no model: new, close, reopen, next and previous
+tab, new window, back, forward, refresh, zoom, and going to well-known sites.
+
+From a terminal: `omadive run "…"`, `omadive toggle`, `omadive stop`,
+`omadive status`.
+
+### See your config
+
+`omadive config` prints what omadive read: your shortcuts and the file and line
+each comes from, theme, monitors, default apps, Hyprland options, and anything
+in the files that isn't active. `omadive config workspace` filters it, `--json`
+is for scripts, and `--bar` shows it on screen, as does Ctrl + , in the bar.
+omadive reads your config again whenever Hyprland reloads it.
+
+## Why it's quick
+
+1. **Many requests need no model.** Your shortcuts, apps, themes, browser tabs and
+   common sites are matched on your machine, also when a word was slightly
+   misheard ("close the stab").
+2. **It reads instead of looking.** Apps report their buttons and fields over
+   the accessibility bus. A picture is only sent when an app reports almost
+   nothing.
+3. **Actions run while the answer is being written.** Each line of the model's
+   plan runs as soon as it's complete, and one plan covers many steps.
+4. **Speech starts work early.** "Open Chromium and…" opens Chromium while
+   you're still talking.
+5. **No helpers in between.** Input, capture and drawing talk to Hyprland
+   directly.
+
+Measured on an 8-thread laptop with the release build, in a test copy of
+Hyprland (the config read is from a real Omarchy setup):
+
+| Step | Typical time |
+|---|---|
+| Read a full Omarchy config, 255 shortcuts | 11 ms |
+| Work out a request that needs no model | 2 µs |
+| Read 81 controls from a Chromium page | 26 ms |
+| Capture the screen | 17 ms |
+| Move the pointer | 0.1 ms |
+| Claude Opus 5.6 through Claude Code, asking to first action | 0.85 s |
+
+| Whole request | Time |
+|---|---|
+| "open chromium" (already running) | 0.04 s |
+| "click load more and then archive 7" | 1.1 s |
+| "set To to sam@example.com, write Running late, and save the draft" | 1.2 s |
+| "what is the heading of this page?" | 1.2 s |
+| "add product 3 to the basket" | 1.5 to 3.4 s |
+
+Run `omadive bench` for your own numbers, and `omadive bench --model` to include
+the model. The model is by far the slowest part.
+
+**Compared with Skydive:** it hasn't been measured side by side. Skydive runs
+only in the ChatGPT app on macOS and Windows, and OpenAI gives speed-ups over
+its own earlier tools, not times that could be compared with these.
+
+## Safety and privacy
+
+- It asks before sending, posting, buying or deleting. These rules are in the
+  program, not only in the model's instructions.
+- Commands that only look, such as `ls`, `cat` and `git status`, run at once.
+  Any other command, in a shell or typed into a terminal, is shown in full and
+  waits for your answer: Enter or Escape, or say "yes" or "no". Only what you say
+  after the question appears counts, and what the computer plays doesn't. If it
+  can't tell whether you said yes, it asks again. A
+  command it doesn't know counts as one that changes something, and so does one
+  that would show passwords or keys.
+- It never types into password fields.
+- While a password manager is on screen, nothing is captured or read. Add other
+  apps under `privacy.never_look_at`.
+- What's in the active window (control names, and sometimes a screenshot) goes
+  to Claude with your request. Speech is turned into text on your machine and
+  the sound goes nowhere.
+- It can still make mistakes, and a web page can try to mislead it. Watch it
+  when it matters.
+
+## Settings
+
+The app writes `~/.config/omadive/config.toml`, and you can edit it yourself:
+
+```toml
+[model]
+name = "claude-opus-5-6"
+effort = "low"             # higher thinks longer
+
+[ui]
+position = "bottom"        # or "top"
+cursor = "fast"            # "instant", or "slow" to follow along
+
+[safety]
+confirm_seconds = 0        # 0 waits for you; otherwise goes ahead after this long
+yield_to_mouse = true
+
+[voice]
+listen_on_open = true
+microphone = ""            # a PipeWire source; empty is your default
+auto_level = true          # see below
+learn = true               # remember what misheard requests meant
+```
+
+**Microphone level.** Many laptops come with every microphone gain at its
+maximum, which buries speech in noise. While omadive listens it turns such a
+microphone down until speech is clear, and puts your level back when it stops,
+or when it next starts if it was killed. It never goes above your level. Other
+programs recording at that moment hear the lower level too.
+
+**Your speakers.** A microphone also picks up what the computer plays. PipeWire's
+echo canceller takes that out before anything is recognised, so a video can't
+give orders. Talking over a loud one still costs a word here and there. It
+follows your default output; sound from a second output, a TV or a phone in the
+room is heard like anyone else in it. If the canceller can't run, omadive ignores
+speech while anything is playing.
+
+**Bluetooth headsets.** They can play music well or be a microphone, not both.
+So omadive listens through one only while nothing plays on it. When something
+does, or you ask for something with sound, it puts the headset back to music and
+listens through the computer's own microphone until eight seconds after the sound
+stops. If you start a video by hand, its first second may still sound like a call.
+A headset takes a second or two to change over. The computer's microphone listens
+until it's ready, so you can talk at once. Without another microphone omadive
+has to stay with the headset's.
+
+**When something goes wrong.** `~/.local/state/omadive/log` lists what happened
+and when: which microphone was used, that something was heard, how a request
+ended. It never holds what you said or typed.
+
+`claude-opus-5-6` needs an account with 30-day data retention. When it declines
+a request through the API, another Claude model answers instead.
+
+## Limits
+
+- Voice is English only. It has been tested with synthetic voices, clean and with
+  noise and echo added, and with recordings of one Indian English speaker from a public
+  speech dataset, not yet measured with people talking to it live. Unusual names and short words are still misheard at
+  times.
+- The direct Claude API route is written but hasn't been run against the real
+  API. Everything above was measured through Claude Code.
+- Firefox hasn't been tested. Chromium and Brave have.
+- Apps that report no controls, like terminals and games, are handled from
+  pictures, which is slower and less exact.
+
+## Speech models
+
+The Voice page, or `setup --voice`, downloads two
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) conversions, 290 MB
+together, and checks them against known checksums:
+
+- NVIDIA's [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m)
+  (CC-BY-4.0) hears everything you say, in about a tenth of a second.
+- [Parakeet TDT 0.6B redux](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-redux-int4)
+  (CC-BY-4.0) is asked when the first one's words are nothing omadive knows. It's
+  better at names. If that doesn't settle it, Claude gets both versions.
+
+[Silero](https://github.com/snakers4/silero-vad) (MIT) tells speech from silence.
+Both models stay in memory while you use voice and for ten minutes after, about
+650 MB together.

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "@ID@",
+  "name": "Omadive",
+  "version": "@VERSION@",
+  "author": "@AUTHOR@",
+  "license": "MIT",
+  "description": "Say or type what you want and it happens on your desktop. Opens the omadive app from the bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "@FOLDER@/BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Omadive",
+    "description": "Opens omadive, and shows when it's listening or working",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

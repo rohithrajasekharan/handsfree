@@ -1,0 +1,170 @@
+//! omadive's own settings: `~/.config/omadive/config.toml`.
+
+use crate::omarchy::config::config_home;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+#[derive(Default)]
+pub struct Settings {
+    /// The shortcut `omadive setup` wrote into your Hyprland config.
+    pub hotkey: String,
+    pub model: Model,
+    pub ui: Ui,
+    pub safety: Safety,
+    pub privacy: Privacy,
+    pub voice: Voice,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Model {
+    pub provider: Provider,
+    pub name: String,
+    /// low, medium, high, xhigh or max. Low answers fastest.
+    pub effort: String,
+    /// Stop after this many model turns on one request.
+    pub max_turns: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Provider {
+    /// The API when a key or `ant` sign-in is found, otherwise Claude Code.
+    Auto,
+    /// The Claude API directly.
+    Api,
+    /// Your signed-in `claude` command.
+    ClaudeCode,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ui {
+    pub position: Position,
+    pub cursor: Cursor,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Position {
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Cursor {
+    /// Jump straight to the target.
+    Instant,
+    /// A short glide you can follow.
+    Fast,
+    /// Slow enough to watch every step.
+    Slow,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Safety {
+    /// 0 waits for your answer. Otherwise the action goes ahead after this
+    /// many seconds unless you say no. Shell commands always wait.
+    pub confirm_seconds: u32,
+    /// Let go when you move the mouse.
+    pub yield_to_mouse: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Privacy {
+    /// While a window whose class contains one of these is on screen, nothing
+    /// is captured, and its controls are never read.
+    pub never_look_at: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Voice {
+    /// Listen as soon as omadive opens.
+    pub listen_on_open: bool,
+    /// PipeWire source to record from; empty follows the system default.
+    pub microphone: String,
+    /// Turn a microphone that's drowning in its own noise down while
+    /// listening, and put your level back afterwards.
+    pub auto_level: bool,
+    /// Remember what misheard requests turned out to mean.
+    pub learn: bool,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self { provider: Provider::Auto, name: "claude-opus-5-6".into(), effort: "low".into(), max_turns: 40 }
+    }
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self { position: Position::Bottom, cursor: Cursor::Fast }
+    }
+}
+
+impl Default for Safety {
+    fn default() -> Self {
+        Self { confirm_seconds: 0, yield_to_mouse: true }
+    }
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        let apps = ["1password", "bitwarden", "keepassxc", "proton-pass", "gcr-prompter", "polkit"];
+        Self { never_look_at: apps.map(String::from).to_vec() }
+    }
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self { listen_on_open: true, microphone: String::new(), auto_level: true, learn: true }
+    }
+}
+
+pub fn path() -> PathBuf {
+    config_home().join("omadive/config.toml")
+}
+
+impl Settings {
+    /// Missing file means defaults; a broken one is an error worth showing.
+    pub fn load() -> Result<Self> {
+        match std::fs::read_to_string(path()) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("in {}", path().display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).with_context(|| format!("reading {}", path().display())),
+        }
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = path();
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let text = format!("# omadive settings. `omadive config` shows what's in effect.\n\n{}", toml::to_string_pretty(self)?);
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))
+    }
+
+    pub fn is_private(&self, class: &str) -> bool {
+        let class = class.to_lowercase();
+        self.privacy.never_look_at.iter().any(|p| !p.is_empty() && class.contains(&p.to_lowercase()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_rejects_typos() {
+        let s = Settings::default();
+        assert_eq!(toml::from_str::<Settings>(&toml::to_string_pretty(&s).unwrap()).unwrap(), s);
+        assert_eq!(toml::from_str::<Settings>("[model]\neffort = \"high\"").unwrap().model.name, "claude-opus-5-6");
+        assert!(toml::from_str::<Settings>("[model]\nefort = \"high\"").is_err());
+        assert!(s.is_private("com.bitwarden.desktop"));
+    }
+}
