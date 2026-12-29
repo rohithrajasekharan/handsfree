@@ -1,6 +1,6 @@
 [package]
 name = "handsfree"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2024"
 description = "Realtime computer use for Omarchy: say or type it, and it happens on your desktop"
 license = "MIT"

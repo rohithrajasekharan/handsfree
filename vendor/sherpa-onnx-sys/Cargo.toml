@@ -1,5 +1,5 @@
-# sherpa-onnx-sys 2.0.4 from crates.io, changed for handsfree: build.rs checks the
-# library it downloads against a known SHA-256. src/ is as published.
+# sherpa-onnx-sys 2.0.4 from crates.io, with a build.rs of handsfree's own that checks
+# the library it downloads against a known SHA-256. src/ is as published.
 [package]
 name = "sherpa-onnx-sys"
 version = "2.0.4"
@@ -30,8 +30,4 @@ bzip2 = "0.4"
 sha2 = "0.11"
 tar = "0.4"
 ureq = { version = "2.12", features = ["proxy-from-env"] }
-zip = "9"
 
-[package.metadata.docs.rs]
-default-features = false
-features = []

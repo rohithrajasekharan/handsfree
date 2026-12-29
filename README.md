@@ -88,8 +88,9 @@ stay until you delete those folders. Remove keys you pasted on the Model page fi
 - **To build:** Rust, the C compiler Omarchy comes with, and the crates in `Cargo.lock`.
   One of them, `sherpa-onnx-sys`, downloads a ready-made speech library, version 2.0.4,
   from [sherpa-onnx's releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4).
-  The copy in `vendor/` only unpacks it if its SHA-256 is the published one, and stops the
-  build otherwise. `cargo install` with `--no-default-features` leaves it, and voice, out.
+  The copy in `vendor/` checks that its SHA-256 is the published one every time it unpacks
+  it, and stops the build otherwise. `cargo install` with `--no-default-features` leaves
+  it, and voice, out.
 - **To run:** Hyprland, PipeWire with `pactl`, `wl-clipboard`, `libsecret`, `fontconfig`,
   `xdg-utils` and `curl`, all part of Omarchy.
 - **A model:** Claude Code signed in, a key from one of the providers below, or a model
@@ -387,6 +388,6 @@ Both models stay in memory while you use voice and for ten minutes after, about
 
 [MIT](LICENSE). The crates it's built from keep their own licenses, nearly all MIT,
 Apache-2.0 or similar; `wayland-protocols-hyprland` is LGPL-3.0. The one in `vendor/` is
-sherpa-onnx's, Apache-2.0, with its download check added. The speech models are
+sherpa-onnx's, Apache-2.0, with a build step that checks its download. The speech models are
 downloaded separately and keep theirs, named above. Handsfree is an independent project,
 not affiliated with Omarchy or any of the providers above.
