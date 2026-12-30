@@ -6,7 +6,7 @@ use crate::{
     omarchy::config::{self, Desktop, config_home, parse_chord, tilde},
     panel::pretty,
     plugin,
-    settings::Settings,
+    settings::{Provider, Settings},
     voice,
 };
 use anyhow::{Context, Result, bail};
@@ -99,7 +99,11 @@ pub fn run(options: Options) -> Result<()> {
     // Autostart only counts from the next login, and an older copy may be running.
     quit_running();
     start_running().context("your config is ready, but handsfree didn't start; run `handsfree daemon` to see why")?;
-    println!("\nReady: press {}, or open Handsfree from the app launcher for its settings.", pretty(&key));
+    if settings.model.provider == Provider::Nobody {
+        println!("\nOne thing left: open Handsfree from the app launcher and choose who answers. Then press {} and say or type what you want.", pretty(&key));
+    } else {
+        println!("\nReady: press {}, or open Handsfree from the app launcher for its settings.", pretty(&key));
+    }
     Ok(())
 }
 

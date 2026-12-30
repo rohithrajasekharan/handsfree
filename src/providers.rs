@@ -32,8 +32,8 @@ pub struct About {
 }
 
 pub const ALL: [(Provider, &str); 11] = [
-    (Provider::Auto, "Claude, automatic"),
-    (Provider::ClaudeCode, "Claude Code"),
+    (Provider::Nobody, "Nobody yet"),
+    (Provider::ClaudeCode, "Claude Code, your plan"),
     (Provider::ClaudeApi, "Claude API"),
     (Provider::Openai, "OpenAI"),
     (Provider::Google, "Google Gemini"),
@@ -162,7 +162,7 @@ const CUSTOM: About = About {
 
 pub fn about(provider: Provider) -> &'static About {
     match provider {
-        Provider::Auto | Provider::ClaudeCode | Provider::ClaudeApi => &CLAUDE,
+        Provider::Nobody | Provider::ClaudeCode | Provider::ClaudeApi => &CLAUDE,
         Provider::Openai => &OPENAI,
         Provider::Google => &GOOGLE,
         Provider::Xai => &XAI,
@@ -240,7 +240,7 @@ fn from_env(provider: Provider) -> Option<Key> {
 
 /// Whether a key can be saved for them. Claude's other ways in have their own sign-in.
 pub fn takes_key(provider: Provider) -> bool {
-    !matches!(provider, Provider::Auto | Provider::ClaudeCode | Provider::Local)
+    !matches!(provider, Provider::Nobody | Provider::ClaudeCode | Provider::Local)
 }
 
 /// Takes a moment the first time, and as long as the user does if their keyring is locked.

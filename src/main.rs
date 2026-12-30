@@ -1,4 +1,5 @@
 mod a11y;
+mod account;
 mod agent;
 mod app;
 mod bench;

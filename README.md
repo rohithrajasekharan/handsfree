@@ -33,12 +33,16 @@ cargo install --locked --path ~/.config/omarchy/plugins/rohith.handsfree --targe
 ~/.cargo/bin/handsfree setup --voice     # leave out --voice if you only want to type
 ```
 
+Then open **Handsfree** from the app launcher and choose who answers. Nobody does until
+then.
+
 The first line adds the bar icon, which is only a button and changes nothing
 else. The rest builds the program from the same folder and sets it up. You can
 delete `~/.cache/handsfree-build` afterwards.
 
 To update, run `omarchy plugin update rohith.handsfree`, then the `cargo install`
-line and `~/.cargo/bin/handsfree setup` again.
+line and `~/.cargo/bin/handsfree setup` again. Up to 0.6.8 handsfree picked a Claude
+sign-in or key by itself, so after that you're asked to choose.
 
 ### Or from a clone
 
@@ -93,17 +97,21 @@ stay until you delete those folders. Remove keys you pasted on the Model page fi
   it, and voice, out.
 - **To run:** Hyprland, PipeWire with `pactl`, `wl-clipboard`, `libsecret`, `fontconfig`,
   `xdg-utils` and `curl`, all part of Omarchy.
-- **A model:** Claude Code signed in, a key from one of the providers below, or a model
-  on your own computer.
+- **A model that you choose:** Claude Code with a Claude plan, a key from one of the
+  providers below, or a model on your own computer.
 - **From the network:** that model, and the speech models if you want voice.
 
 ### Choose a model
 
-Pick who answers on the Model page of the app, and paste a key if they need one.
+**Nobody answers until you choose who does.** Pick them on the Model page of the app, and
+paste a key if they need one. Before that, handsfree only does what needs no model, like
+opening apps and using your shortcuts. It doesn't look for or use any plan, account or
+key you have, and nothing is sent or billed.
 
-| Provider | Key, if it's in your environment | Models it suggests |
+| Provider | What it uses, once you choose it | Models it suggests |
 |---|---|---|
-| Claude (the default) | your signed-in Claude Code, `ant auth login`, or `ANTHROPIC_API_KEY` | Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2 |
+| Claude Code, your plan | the Claude plan Claude Code is signed in with (Free, Pro, Max, Ultra or Team), and nothing else | Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2 |
+| Claude API | `ant auth login`, `ANTHROPIC_API_KEY`, or a key you paste | the same |
 | OpenAI | `OPENAI_API_KEY` | GPT-6.1 Terra, GPT-6.2 Sol, GPT-6 Luna, GPT-6.3 Astra |
 | Google | `GEMINI_API_KEY` | Gemini Helium, Gemini 4 Neon, Gemini 4 Carbon |
 | xAI | `XAI_API_KEY` | Grok 4.7, Grok 4.3 |
@@ -115,7 +123,23 @@ Pick who answers on the Model page of the app, and paste a key if they need one.
 
 "Show all" lists everything a provider has right now, so new models work without
 an update. A key you paste is kept in your system keyring, never in the settings
-file. API keys are billed by their provider, separately from a chat subscription.
+file. A name like `OPENAI_API_KEY` in the table is a key that's used if it's in your
+environment, once you've chosen that provider. The Model page says so when it is.
+
+**What it costs.** API keys are billed by their provider for each request, separately
+from a chat subscription, and one task can take many requests. While handsfree is open
+and listening, speech it doesn't know as a simple command goes to the model too, even if
+you were talking to someone else. With "Claude Code, your plan", requests count towards
+your plan's limits, together with your other use of Claude. If Claude Code isn't on a
+plan, for example because it's signed in with an API key or an Enterprise account,
+handsfree doesn't send anything. If you turned on paid credits and reach your
+plan's limit, Claude Code goes on to use them by itself. It only says so once a request
+is under way, so that one may be charged. Handsfree then stops, tells you, and doesn't
+ask again until the limit resets.
+
+Anthropic's [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance)
+ask developers to use API keys, and don't say whether an app may run your own signed-in
+Claude Code like this. Read them before you choose it.
 
 For the Claude API, sign in or use a key:
 
@@ -334,8 +358,8 @@ The app writes `~/.config/handsfree/config.toml`, and you can edit it yourself:
 
 ```toml
 [model]
-provider = "auto"          # Claude; or claude-code, claude-api, openai, google, xai,
-                           # meta, mistral, openrouter, local, custom
+provider = "none"          # nobody until you choose: claude-code, claude-api, openai,
+                           # google, xai, meta, mistral, openrouter, local, custom
 name = "claude-opus-5-6"
 effort = "low"             # higher thinks longer
 # address = "http://localhost:11434/v1"   # only for local and custom

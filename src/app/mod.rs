@@ -227,12 +227,14 @@ impl App {
         // A moved or updated program needs its launcher entry and plugin to follow.
         desk.start(|_| Event::Done(setup::program().and_then(|p| plugin::refresh(&p)).map(|_| "")));
         let settings = around.settings.clone().unwrap_or_default();
+        // The first thing to do is choose who answers.
+        let page = if settings.model.provider == Provider::Nobody { Page::Model } else { Page::General };
         Self {
             desk,
             events,
             settings,
             around,
-            page: Page::General,
+            page,
             want_mics,
             notice: None,
             working: None,

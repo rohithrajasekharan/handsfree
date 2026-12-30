@@ -972,6 +972,7 @@ impl Daemon {
                 let d = &reflex.desktop;
                 let said = format!("Read {} shortcuts from {} files in {:.0} ms.", d.binds.len(), d.files.len(), d.read_in.as_secs_f64() * 1000.0);
                 let position = settings.ui.position;
+                crate::account::forget();
                 let new_key = tokio::task::block_in_place(providers::recheck_keys);
                 let changed = *self.agent.settings.read().unwrap() != settings || new_key;
                 learn::load(settings.voice.learn);

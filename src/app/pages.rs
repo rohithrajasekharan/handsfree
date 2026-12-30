@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use crate::{
+    account,
     providers::Key as ApiKey,
     settings::{Cursor, Position},
 };
@@ -206,6 +207,12 @@ impl App {
         w::small(ui, look.muted, "Many requests never need it: opening apps, your own shortcuts and simple commands run straight away.");
         w::group(ui, look, "Who answers");
         let (mut changed, ready) = self.provider(ui, look);
+        if self.settings.model.provider == Provider::Nobody {
+            if changed {
+                self.save();
+            }
+            return;
+        }
         w::group(ui, look, "Which model");
         changed |= self.which_model(ui, look);
 
@@ -251,21 +258,33 @@ impl App {
     fn provider(&mut self, ui: &mut Ui, look: &Look) -> (bool, bool) {
         let before = self.settings.model.clone();
         let mut provider = before.provider;
-        let known = providers::key_known(provider);
-        if !known && !self.finding_key {
+        let code = (provider == Provider::ClaudeCode).then(account::command).flatten();
+        let known = providers::key_known(provider) && (code.is_none() || account::seen().is_some());
+        let stale = code.is_some() && account::is_stale();
+        let code_waits = code.is_some() && !matches!(account::seen(), Some(account::Account::Plan(_)));
+        if (!known || stale) && !self.finding_key {
             self.finding_key = true;
             self.desk.start(move |_| {
                 providers::key(provider);
+                if let Some(path) = code {
+                    account::look(&path);
+                }
                 Event::KeyFound
             });
+        }
+        // Someone may sign in while this is open.
+        if code_waits {
+            ui.ctx().request_repaint_after(Duration::from_secs(4));
         }
         let found = known.then(|| llm::choose(&before));
         let detail = match &found {
             Some(Ok((_, how))) => format!("Using {how}."),
+            Some(Err(_)) if provider == Provider::Nobody => "Choose who answers. Until you do, handsfree only does what needs no model, and no plan, account or key of yours is used. Once chosen, it says here who pays.".into(),
             Some(Err(_)) if !matches!(provider, Provider::Custom | Provider::ClaudeApi) && providers::takes_key(provider) && providers::key(provider).is_none() => "Not ready: it needs a key.".into(),
             Some(Err(_)) if before.name.is_empty() && providers::address(&before).is_ok() => "Not ready: pick a model below.".into(),
             Some(Err(e)) => format!("Not ready: {e:#}."),
-            None => "Asking your keyring for the key…".into(),
+            None if providers::takes_key(provider) => "Asking your keyring for the key…".into(),
+            None => "Asking Claude Code who's signed in…".into(),
         };
         w::row(ui, look, "Provider", &detail, |ui| {
             let shown = providers::ALL.iter().find(|p| p.0 == provider).map_or("", |p| p.1);
@@ -379,7 +398,7 @@ impl App {
             Offer::All(_) => "Type part of its name to find it.".into(),
             _ => "Type its exact name.".into(),
         };
-        let claude = matches!(provider, Provider::Auto | Provider::ClaudeApi | Provider::ClaudeCode);
+        let claude = matches!(provider, Provider::ClaudeApi | Provider::ClaudeCode);
         let (title, hint) = if about.models.is_empty() { ("Model", "its name") } else { ("Another model", about.models[0].0) };
         w::row(ui, look, title, &detail, |ui| {
             let entered = field(ui, &mut self.other_model, hint, 200.0);

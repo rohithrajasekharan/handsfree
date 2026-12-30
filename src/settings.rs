@@ -36,12 +36,15 @@ pub struct Model {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {
-    /// Claude: the API when a key or `ant` sign-in is found, otherwise Claude Code.
-    Auto,
+    /// Nobody, until the user chooses. No account, plan or key is looked for or used
+    /// before that. Up to 0.6.8 `auto` took whatever Claude sign-in it found, and
+    /// nobody chose that, so it means this too.
+    #[serde(rename = "none", alias = "auto")]
+    Nobody,
     /// The Claude API directly.
     #[serde(alias = "api")]
     ClaudeApi,
-    /// Your signed-in `claude` command.
+    /// Your `claude` command, as long as a Claude plan includes it.
     ClaudeCode,
     Openai,
     Google,
@@ -120,7 +123,7 @@ pub struct Voice {
 
 impl Default for Model {
     fn default() -> Self {
-        Self { provider: Provider::Auto, name: "claude-opus-5-6".into(), address: String::new(), effort: "low".into(), max_turns: 40 }
+        Self { provider: Provider::Nobody, name: "claude-opus-5-6".into(), address: String::new(), effort: "low".into(), max_turns: 40 }
     }
 }
 
@@ -190,6 +193,11 @@ mod tests {
         // Files from before nothing went ahead on a timer still load, and forget about it.
         let old: Settings = toml::from_str("[safety]\nconfirm_seconds = 3\nyield_to_mouse = false").unwrap();
         assert!(!old.safety.yield_to_mouse && !toml::to_string_pretty(&old).unwrap().contains("confirm_seconds"));
+        // Nobody chose what older versions wrote there by themselves.
+        for file in ["", "[model]\nprovider = \"auto\"", "[model]\nprovider = \"none\""] {
+            assert_eq!(toml::from_str::<Settings>(file).unwrap().model.provider, Provider::Nobody, "{file}");
+        }
+        assert_eq!(toml::from_str::<Settings>("[model]\nprovider = \"claude-code\"").unwrap().model.provider, Provider::ClaudeCode);
         // What an app calls its buttons counts for something only if you say so.
         assert!(!old.safety.trust_labels && !toml::to_string_pretty(&old).unwrap().contains("trust_labels"));
         let on: Settings = toml::from_str("[safety]\ntrust_labels = true").unwrap();

@@ -7,6 +7,7 @@
 //! exact history before it, and an unchanged prefix is also what gets cached.
 
 use crate::{
+    account::{self, Account},
     open::Open,
     providers,
     settings::{self, Provider},
@@ -21,7 +22,7 @@ use anthropic::{
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -67,21 +68,29 @@ struct ClaudeCode {
 const FALL_BACK: [&str; 7] =
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"];
 
-/// Which way requests will go, and why, for `handsfree config`.
+/// Which way requests will go, and who pays, for `handsfree config`. Only what the user
+/// chose is ever used, or even looked for.
 pub fn choose(settings: &settings::Model) -> Result<(Provider, String)> {
     let provider = settings.provider;
-    if !matches!(provider, Provider::Auto | Provider::ClaudeApi | Provider::ClaudeCode) {
-        return elsewhere(settings);
+    match provider {
+        Provider::Nobody => bail!("Choose who answers first, on the Model page of the Handsfree app. Until then nothing is sent, used or billed"),
+        Provider::ClaudeCode => {}
+        Provider::ClaudeApi => {
+            let saved = || providers::key(provider).map(|k| k.from());
+            return match api_credentials().or_else(saved) {
+                Some(found) => Ok((provider, format!("the Claude API, {found}. Each request is billed to that account"))),
+                None => bail!("no Claude API credentials found: run `ant auth login`, or save a key on the Model page"),
+            };
+        }
+        _ => return elsewhere(settings),
     }
-    let saved = || (provider == Provider::ClaudeApi).then(|| providers::key(provider)).flatten().map(|k| k.from());
-    let api = api_credentials().or_else(saved);
-    let cli = claude_command();
-    match (provider, api, cli) {
-        (Provider::Auto | Provider::ClaudeApi, Some(found), _) => Ok((Provider::ClaudeApi, format!("Claude API, {found}"))),
-        (Provider::Auto | Provider::ClaudeCode, _, Some(path)) => Ok((Provider::ClaudeCode, format!("Claude Code at {}", crate::omarchy::config::tilde(&path.to_string_lossy())))),
-        (Provider::ClaudeApi, None, _) => bail!("no Claude API credentials found: run `ant auth login`, or save a key on the Model page"),
-        (Provider::ClaudeCode, _, None) => bail!("the `claude` command isn't installed"),
-        _ => bail!("no model to talk to: sign in to Claude Code with `claude`, or choose another provider on the Model page of `handsfree`"),
+    let path = account::command().context("the `claude` command isn't installed")?;
+    let place = crate::omarchy::config::tilde(&path.to_string_lossy());
+    match account::seen().unwrap_or_else(|| account::look(&path)) {
+        Account::Plan(plan) => Ok((provider, format!("your Claude {plan} plan, through Claude Code at {place}. If Claude Code goes on to paid credits at the plan's limit, handsfree stops"))),
+        Account::Billed(who) => bail!("Claude Code isn't on a Claude plan here and would bill each request to {who}. Sign in to it with a plan, or choose “Claude API” to pay for each request"),
+        Account::SignedOut => bail!("Claude Code isn't signed in: run `claude` in a terminal to do that"),
+        Account::Unknown => bail!("Claude Code didn't say whether you're on a Claude plan, so it isn't used. Updating it may help"),
     }
 }
 
@@ -92,9 +101,9 @@ fn elsewhere(settings: &settings::Model) -> Result<(Provider, String)> {
     let address = providers::address(settings)?;
     let key = providers::key(provider);
     let how = match (&key, provider) {
-        (Some(key), Provider::Custom) => format!("{address}, {}", key.from()),
+        (Some(key), Provider::Custom) => format!("{address}, {}. Requests may be billed to it", key.from()),
         (None, Provider::Custom | Provider::Local) => address,
-        (Some(key), _) => format!("{}, {}", about.name, key.from()),
+        (Some(key), _) => format!("{}, {}. Requests may be billed to it", about.name, key.from()),
         (None, _) => bail!("no key for {} yet: save one on the Model page, or set {} in ~/.config/uwsm/env.d", about.name, about.env[0]),
     };
     if settings.name.is_empty() {
@@ -115,22 +124,17 @@ pub fn api_credentials() -> Option<&'static str> {
     std::fs::read_dir(store).ok()?.next().map(|_| "signed in with ant")
 }
 
-fn claude_command() -> Option<PathBuf> {
-    let home = crate::omarchy::config::home();
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .chain([home.join(".local/bin"), home.join(".claude/local")])
-        .map(|d| d.join("claude"))
-        .find(|p| p.is_file())
-}
-
 impl Llm {
     pub fn start(settings: &settings::Model, system: String) -> Result<Self> {
         if providers::key_known(settings.provider) && providers::key(settings.provider).is_none() {
             // Saved since, or the keyring was locked.
             providers::recheck_keys();
+        }
+        if settings.provider == Provider::ClaudeCode
+            && let Some(path) = account::command()
+        {
+            // They may have signed in some other way since.
+            account::look(&path);
         }
         let backend = match choose(settings)?.0 {
             Provider::ClaudeApi => Backend::Api(Box::new(Api {
@@ -145,7 +149,10 @@ impl Llm {
                 stream: None,
                 said: String::new(),
             })),
-            Provider::ClaudeCode => Backend::ClaudeCode(Box::new(ClaudeCode::spawn(settings, &system)?)),
+            Provider::ClaudeCode => {
+                let path = account::command().context("the `claude` command isn't installed")?;
+                Backend::ClaudeCode(Box::new(ClaudeCode::spawn(&path, settings, &system)?))
+            }
             _ => {
                 let open = Open::new(settings, system)?;
                 open.connect();
@@ -262,12 +269,14 @@ impl Api {
 }
 
 impl ClaudeCode {
-    fn spawn(settings: &settings::Model, system: &str) -> Result<Self> {
-        let path = claude_command().context("the `claude` command isn't installed")?;
+    fn spawn(path: &Path, settings: &settings::Model, system: &str) -> Result<Self> {
+        if let Some(why) = account::used_up() {
+            bail!(why);
+        }
         // An empty folder, so no project instructions or files come along.
         let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR isn't set")?).join("handsfree-empty");
         std::fs::create_dir_all(&dir)?;
-        let mut child = Command::new(path)
+        let mut child = Command::from(account::claude(path))
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
             // It only answers. handsfree decides what runs.
             .args(["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"])
@@ -318,6 +327,12 @@ impl ClaudeCode {
                 bail!("Claude Code stopped ({status}). Try running `claude` in a terminal to check you're signed in");
             };
             let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(why) = account::is_extra(&event) {
+                // Not an interrupt: it mustn't get to finish anything.
+                let _ = self.child.start_kill();
+                self.busy = false;
+                bail!(why);
+            }
             match event["type"].as_str() {
                 Some("stream_event") => {
                     if let Some(text) = event["event"]["delta"]["text"].as_str() {
@@ -380,11 +395,61 @@ mod tests {
         }
     }
 
+    /// Stands in for `claude`: answers with these events, whatever it's asked.
+    fn stand_in(name: &str, events: &[Value]) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("handsfree-test-{}-{name}", std::process::id()));
+        let said: String = events.iter().map(|e| format!("{e}\n")).collect();
+        std::fs::write(&path, format!("#!/bin/sh\nread -r line\ncat <<'END'\n{said}END\nread -r line\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    async fn answer(name: &str, events: &[Value]) -> Result<String> {
+        let path = stand_in(name, events);
+        let settings = settings::Model { provider: Provider::ClaudeCode, ..Default::default() };
+        let mut claude = ClaudeCode::spawn(&path, &settings, "")?;
+        claude.send(Turn { text: "hi".into(), jpeg: None }).await?;
+        let mut said = String::new();
+        let result = loop {
+            match claude.next().await {
+                Ok(Some(text)) => said.push_str(&text),
+                Ok(None) => break Ok(said),
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = std::fs::remove_file(path);
+        result
+    }
+
+    #[test]
+    fn nobody_is_asked_until_someone_is_chosen() {
+        let settings = settings::Model::default();
+        assert!(choose(&settings).unwrap_err().to_string().contains("Choose who answers first"));
+        assert!(Llm::start(&settings, String::new()).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_plan_never_turns_into_a_bill() {
+        let init = |source: &str| json!({"type": "system", "subtype": "init", "apiKeySource": source});
+        let limits = |over: bool| json!({"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": over, "resetsAt": 4_000_000_000u64}});
+        let rest = [json!({"type": "stream_event", "event": {"delta": {"text": "done"}}}), json!({"type": "result", "is_error": false})];
+        let events = |first: Value, second: Value| [vec![first, second], rest.to_vec()].concat();
+        assert_eq!(answer("plan", &events(init("none"), limits(false))).await.unwrap(), "done");
+        let key = answer("key", &events(init("ANTHROPIC_API_KEY"), limits(false))).await.unwrap_err().to_string();
+        assert!(key.contains("instead of your Claude plan"), "{key}");
+        let over = answer("over", &events(init("none"), limits(true))).await.unwrap_err().to_string();
+        assert!(over.contains("paid credits"), "{over}");
+        // And until the limit resets it isn't even asked.
+        let again = answer("again", &events(init("none"), limits(false))).await.unwrap_err().to_string();
+        assert_eq!(again, over);
+    }
+
     /// Talks to the real model: `cargo test -- --ignored interrupt`.
     #[tokio::test]
     #[ignore]
     async fn interrupting_keeps_the_conversation() {
-        let mut llm = Llm::start(&settings::Model::default(), "Do exactly as asked, with no extra words.".into()).unwrap();
+        let mut llm = Llm::start(&settings::Model { provider: Provider::ClaudeCode, ..Default::default() }, "Do exactly as asked, with no extra words.".into()).unwrap();
         llm.send(Turn { text: "The secret word is plum. Count from 1 to 400, one number per line.".into(), jpeg: None }).await.unwrap();
         let mut seen = String::new();
         while !seen.contains("5\n") {
