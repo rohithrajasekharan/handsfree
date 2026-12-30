@@ -392,13 +392,13 @@ impl App {
 
     fn time_model(&mut self) {
         self.timing = Timing::Running;
-        let model = self.settings.model.clone();
+        let settings = self.settings.clone();
         self.desk.start(move |_| {
             Event::Tested((|| {
-                let system = agent::system_prompt(&daemon::read_reflex()?);
+                let system = agent::system_prompt(&daemon::read_reflex()?, &settings);
                 let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
                 let took = runtime.block_on(async {
-                    tokio::time::timeout(Duration::from_secs(60), bench::model_times(&model, system, 3)).await.map_err(|_| anyhow!("no answer within a minute"))?
+                    tokio::time::timeout(Duration::from_secs(60), bench::model_times(&settings.model, system, 3)).await.map_err(|_| anyhow!("no answer within a minute"))?
                 })?;
                 let mut later = took.first;
                 later.sort();

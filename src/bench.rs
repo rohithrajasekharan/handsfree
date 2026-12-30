@@ -82,7 +82,7 @@ pub async fn run(model: bool) -> Result<()> {
         println!("\nAdd --model to time {} too. That sends 5 short requests.", settings.model.name);
         return Ok(());
     }
-    let took = model_times(&settings.model, agent::system_prompt(&reflex), 5).await?;
+    let took = model_times(&settings.model, agent::system_prompt(&reflex, &settings), 5).await?;
     show("Start a session and get the first action", vec![took.start], "done while you type");
     show("From asking to the first action", took.first, &settings.model.name);
     show("From asking to the whole plan", took.whole, "");

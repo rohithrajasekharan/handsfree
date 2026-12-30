@@ -46,6 +46,8 @@ pub struct Action {
     pages: Option<Vec<String>>,
     /// Something else is in the same place, and a click may land on that.
     covered: bool,
+    /// The user wants to go by what things are called, in any app.
+    labels: bool,
     /// The user named this very action, with no model in between.
     theirs: bool,
 }
@@ -145,6 +147,11 @@ static EDITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:shift\+)?[^
 static PLAYERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:mpv|vlc|spotify|(?:.*\.)?omaview)$").unwrap());
 const PLAYER_SITES: &[&str] =
     &["www.youtube.com", "m.youtube.com", "music.youtube.com", "www.netflix.com", "www.twitch.tv", "vimeo.com", "www.primevideo.com", "www.disneyplus.com", "tv.apple.com", "open.spotify.com"];
+/// Sites whose search field does what it says.
+const SEARCH_SITES: &[&str] = &["www.google.com", "duckduckgo.com", "www.bing.com", "search.brave.com"];
+/// The browser's own buttons, outside any page. They do what a key does too, and those
+/// need no asking either.
+const BROWSER_BUTTONS: &[&str] = &["back", "forward", "reload", "new tab", "close", "close tab", "tab search", "search tabs"];
 /// Addresses that do something just by being opened.
 static CHANGES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[/?&=](?:(?:log|sign)[-_]?(?:out|off)|(?:un)?subscribe|delete|remove|confirm|verify|activate|deactivate|accept|approve|decline|reject|cancel|revoke|checkout|purchase|buy|pay|transfer|reset|disable|enable|vote|follow|unfollow|join|leave)(?:$|[/?&=#.])").unwrap()
@@ -158,6 +165,8 @@ static SEARCHES: LazyLock<Regex> = LazyLock::new(|| {
 static EDITORS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)omawrite|\bplain\b|gedit|text ?editor|\bkate\b|kwrite|mousepad|libreoffice|soffice|obsidian|typora|\bcode\b|codium|\bzed\b|sublime").unwrap()
 });
+/// Parts of an editor where Enter runs or sends what's written.
+static CONSOLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:terminal|console|shell|repl|commands?|prompt|chat|message|input)\b").unwrap());
 /// Shortcuts that put or take something where there's no telling what it does.
 static HANDLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:paste|cut|\w*recording|microphone|share|eject|disable|laptop display)\b").unwrap());
 /// Fields that look something up to do it.
@@ -176,7 +185,7 @@ impl Action {
             let title = if is_terminal(&w.class) || matches!(cmd, Cmd::Shortcut(_)) { String::new() } else { UNREAD.replace(&title, "").into_owned() };
             (w.address.clone(), w.class.clone(), title)
         });
-        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, holds: Holds::Unknown, pages: None, covered: false, theirs: false }
+        Self { cmd: cmd.clone(), address, class, title, on, typed: String::new(), sure: true, shortcut: None, holds: Holds::Unknown, pages: None, covered: false, labels: false, theirs: false }
     }
 
     pub fn after(self, typed: &str, sure: bool) -> Self {
@@ -201,14 +210,19 @@ impl Action {
         Self { covered: true, ..self }
     }
 
+    pub fn trusting_labels(self, labels: bool) -> Self {
+        Self { labels, ..self }
+    }
+
     /// Whether this would really click on something, without asking.
     pub fn clicks_unasked(&self) -> bool {
         matches!(self.cmd, Cmd::Click { .. }) && self.follows().is_none() && self.effect() == Effect::Looks
     }
 
-    /// Whether knowing the page could show that this is harmless.
+    /// Whether knowing the page could show that this is harmless, or a better way to do it.
     pub fn depends_on_the_page(&self) -> bool {
-        !self.theirs && self.pages.is_none() && self.is_web() && !matches!(self.on.first(), Some(Spot::Bare { .. })) && self.effect() == Effect::Unclear
+        let link = matches!(self.on.first(), Some(Spot::Control { kind: "link", .. }));
+        !self.theirs && self.pages.is_none() && self.is_web() && !matches!(self.on.first(), Some(Spot::Bare { .. })) && (link || self.effect() == Effect::Unclear)
     }
 
     /// The address to go to instead of clicking a link, since what a click does is up
@@ -378,12 +392,19 @@ impl Action {
             _ if BUTTONS.is_match(name) => Effect::Acts,
             _ if name.is_empty() || button == Button::Middle => Effect::Unclear,
             // The row of tabs is the browser's own. One in a page is whatever that makes of it.
-            "tab" if apps::is_browser(&self.class) && self.pages.as_ref().is_some_and(Vec::is_empty) => Effect::Looks,
+            "tab" if apps::is_browser(&self.class) && self.is_the_browser() => Effect::Looks,
             "tab" | "slider" if self.plays() && !does(name) => Effect::Looks,
-            // Elsewhere that may be someone's microphone or camera.
-            "button" | "toggle" if MEDIA.is_match(name) && !self.plays() => Effect::Unclear,
-            "button" | "toggle" if only_shows(name) => Effect::Looks,
-            // Links, menus, items, cells and the rest can do anything, whatever they're called.
+            "button" if self.is_the_browser() && BROWSER_BUTTONS.contains(&name.trim().to_lowercase().as_str()) => Effect::Looks,
+            "button" | "toggle" if self.plays() && only_shows(name, true) => Effect::Looks,
+            // Anywhere else, what something is called is up to the app or page, and so is
+            // what it does. The user can choose to go by that all the same.
+            _ if !self.labels => Effect::Unclear,
+            // That may be someone's microphone or camera.
+            "button" | "toggle" if MEDIA.is_match(name) => Effect::Unclear,
+            "button" | "toggle" | "menuitem" if only_shows(name, false) => Effect::Looks,
+            "link" if does(name) || to.as_ref().is_none_or(|to| changes(to) || is_near(host(to))) => Effect::Unclear,
+            "link" => Effect::Looks,
+            "heading" | "tab" | "combobox" | "menu" | "listitem" | "treeitem" | "cell" if !does(name) => Effect::Looks,
             _ => Effect::Unclear,
         }
     }
@@ -399,12 +420,23 @@ impl Action {
         let one = text.find(['\n', '\t']) == Some(text.len() - 1);
         match field {
             Field::No if focus.is_some() && matches!(self.cmd, Cmd::Key(_)) => self.pressing(focus, Button::Left),
-            Field::Line | Field::Text if one && SEARCHES.is_match(name) && !COMMANDS.is_match(name) && !self.line().to_lowercase().contains("javascript:") => Effect::Looks,
+            Field::Line | Field::Text if one && self.searches(name) => Effect::Looks,
             _ if self.is_chat() && self.theirs && self.line().trim().is_empty() => Effect::Unclear,
             _ if self.is_chat() => Effect::Acts,
-            Field::Text if self.is_editor() && !matches!(&self.cmd, Cmd::Key(k) if tidy(k).contains('+')) => Effect::Looks,
+            Field::Text if self.is_editor() && !CONSOLES.is_match(name) && !matches!(&self.cmd, Cmd::Key(k) if tidy(k).contains('+')) => Effect::Looks,
             _ => Effect::Unclear,
         }
+    }
+
+    /// Whether Enter in a field of this name only looks something up.
+    fn searches(&self, name: &str) -> bool {
+        let line = self.line();
+        let known = match () {
+            // An address can do something just by being opened, so it has to be known.
+            _ if self.is_the_browser() => self.sure && !changes(line.trim()),
+            _ => self.labels || self.plays() || self.on_pages(|page| page.starts_with("https://") && SEARCH_SITES.contains(&host(page))),
+        };
+        known && SEARCHES.is_match(name) && !COMMANDS.is_match(name) && !line.to_lowercase().contains("javascript:")
     }
 
     /// What the user is asked, in full. Never shortened: whoever shows it has to
@@ -505,6 +537,11 @@ impl Action {
         if self.is_web() { self.on_pages(document) } else { EDITORS.is_match(&self.class) }
     }
 
+    /// Whether it's a part of the browser itself, and not of a page.
+    fn is_the_browser(&self) -> bool {
+        self.is_web() && self.pages.as_ref().is_some_and(Vec::is_empty)
+    }
+
     /// Whether it's something to watch or listen to.
     fn plays(&self) -> bool {
         if self.is_web() { self.on_pages(|page| is_player(page)) } else { PLAYERS.is_match(&self.class) }
@@ -574,8 +611,9 @@ fn is_near(host: &str) -> bool {
 }
 
 /// Whether a button's name promises to show something and no more. It knows a list of
-/// words and takes everything else for a change, as with commands.
-fn only_shows(name: &str) -> bool {
+/// words and takes everything else for a change, as with commands. With `strictly`
+/// it has to know every word, except in what's played.
+fn only_shows(name: &str, strictly: bool) -> bool {
     /// Whatever follows is what's shown or played.
     const LEADS: &[&str] = &["show", "view", "see", "search", "expand", "collapse", "zoom", "preview"];
     const WORDS: &[&str] = &[
@@ -600,8 +638,8 @@ fn only_shows(name: &str) -> bool {
         // In a file dialog that hands the file over, and "close all" can lose work.
         _ if name.trim() == "open" || risky_shortcut(&name) => false,
         _ if first == "play" => true,
-        _ if LEADS.contains(&first) => !SECRETS.is_match(&name) && !words.any(|w| ACTIONS.is_match(w)),
-        _ => words.all(|w| WORDS.contains(&w) || w.parse::<u32>().is_ok()),
+        _ if LEADS.contains(&first) && !strictly => !SECRETS.is_match(&name) && !words.any(|w| ACTIONS.is_match(w)),
+        _ => words.all(|w| WORDS.contains(&w) || LEADS.contains(&w) || w.parse::<u32>().is_ok()),
     }
 }
 
@@ -765,17 +803,29 @@ mod tests {
     fn sending_a_message_asks_but_searching_does_not() {
         assert!(asks("key Return", "chrome-web.whatsapp.com__-Default", "WhatsApp", "hi Sam"));
         assert!(asks("key ctrl+Return", "chromium", "Inbox - Gmail", "hi Sam"));
-        for field in ["Search", "Search or start a new chat", "Address and search bar", "Suche"] {
-            let entry = control("entry", field, Field::Line);
-            assert!(!on("key Return", "chromium", "YouTube", entry.clone()).needs_asking(), "{field}");
-            assert!(!on(r#"type "kettles\n""#, "signal", "Signal", entry).needs_asking(), "{field}");
+        let on = |cmd: &str, class: &str, field: &str, within: &[&str]| on(cmd, class, "Shop", control("entry", field, Field::Line)).within(pages(within));
+        let (find, shop) = ("https://www.google.com/search?q=a", "https://shop.example/");
+        for field in ["Search", "Search or start a new chat", "Suche"] {
+            for cmd in ["key Return", r#"type "kettles\n""#] {
+                assert!(!on(cmd, "chromium", field, &[find]).needs_asking(), "{cmd} {field}");
+                // Any other page or app can call a field that, whatever Enter does there.
+                for elsewhere in [&[shop][..], &[find, shop], &["http://www.google.com/"], &["https://www.google.com.shop.example/"]] {
+                    let action = on(cmd, "chromium", field, elsewhere);
+                    assert!(action.needs_asking() && !action.trusting_labels(true).needs_asking(), "{cmd} {field} {elsewhere:?}");
+                }
+                assert!(on(cmd, "signal", field, &[]).needs_asking() && !on(cmd, "signal", field, &[]).trusting_labels(true).needs_asking(), "{cmd} {field}");
+            }
         }
+        // The browser's own bar, unless the address does something by itself.
+        let bar = |text: &str| on(text, "chromium", "Address and search bar", &[]).needs_asking();
+        assert!(!bar(r#"type "kettles\n""#) && !bar(r#"type "shop.example/two\n""#) && bar(r#"type "shop.example/logout\n""#) && bar(r#"type "javascript:go()\n""#));
+        assert!(on("key Return", "chromium", "Address and search bar", &[]).after("shop.example/", false).needs_asking());
         // Whatever else Enter does with a field, it may be more than looking something up.
         for field in ["", "Email address", "Shipping address", "Avatar URL", "Search commands", "Comment"] {
-            assert!(on(r#"type "kettles\n""#, "chromium", "Shop", control("entry", field, Field::Line)).needs_asking(), "{field}");
+            assert!(on(r#"type "kettles\n""#, "chromium", field, &[find]).trusting_labels(true).needs_asking(), "{field}");
         }
         for text in [r#"type "a\nb""#, r#"type "a\tb\n""#, r#"type "javascript:go()\n""#] {
-            assert!(on(text, "chromium", "Shop", control("entry", "Search", Field::Line)).needs_asking(), "{text}");
+            assert!(on(text, "chromium", "Search", &[find]).trusting_labels(true).needs_asking(), "{text}");
         }
         // Something may be written there from before. Saying "press enter" is asking for just that.
         let enter = act("key Return", "signal", "Signal", "");
@@ -787,7 +837,8 @@ mod tests {
     fn a_key_is_no_way_around_the_button_rule() {
         for cmd in ["click e1", "key Return", "key space"] {
             let on = |name: &str| on(cmd, "shop", "Kettles", button("e1", name));
-            assert!(on("Buy now").needs_asking() && on("Frobnicate").needs_asking() && on("").needs_asking() && !on("Next page").needs_asking(), "{cmd}");
+            assert!(on("Buy now").needs_asking() && on("Frobnicate").needs_asking() && on("").needs_asking() && on("Next page").needs_asking(), "{cmd}");
+            assert!(!on("Next page").trusting_labels(true).needs_asking() && on("Buy now").trusting_labels(true).needs_asking() && on("Frobnicate").trusting_labels(true).needs_asking(), "{cmd}");
         }
         assert_eq!(on("key space", "shop", "Kettles", button("e1", "Buy now")).question(), "Press space on “Buy now” in Kettles");
         assert!(!on("key Tab", "shop", "Kettles", button("e1", "Buy now")).needs_asking());
@@ -802,7 +853,7 @@ mod tests {
         assert!(click.needs_asking() && !click.clone().by_the_user().needs_asking());
         assert_eq!(click.question(), "Click a spot the app has no name for in Kettles\n\nThe app doesn't say what that does.");
         for (kind, name) in [("button", ""), ("link", ""), ("tab", ""), ("listitem", ""), ("button", "Löschen"), ("button", "Continue"), ("button", "Open"), ("button", "Close all"), ("menuitem", "Export"), ("toggle", "Dark"), ("checkbox", "Close"), ("switch", "Wi-Fi"), ("radio", "All"), ("link", "Confirm subscription"), ("link", "Add to cart"), ("listitem", "Turn off"), ("button", "Show password")] {
-            assert!(on("click e1", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name:?}");
+            assert!(on("click e1", "shop", "Kettles", control(kind, name, Field::No)).trusting_labels(true).needs_asking(), "{kind} {name:?}");
         }
         // Keys, where the app doesn't say what has the keyboard, or it's nothing that takes text.
         for cmd in ["key Return", "key space", "key e", "key Delete", "key ctrl+s", "key ctrl+Return", "key super+q", "key XF86AudioMicMute", "type hello", r#"type "hello\n""#] {
@@ -813,13 +864,14 @@ mod tests {
         assert!(on("key Down", "shop", "Kettles", control("slider", "Price", Field::No)).needs_asking());
         assert!(asks("key space", "chromium", "Cats - YouTube", ""));
         // The second click of two may go to what the first one brought up.
-        assert!(on("click e1 double", "shop", "Kettles", button("e1", "Close")).needs_asking());
-        assert!(on("click e1", "shop", "Kettles", button("e1", "Close")).covered().needs_asking());
+        assert!(on("click e1 double", "mpv", "Kettles", button("e1", "Close")).needs_asking());
+        assert!(on("click e1", "mpv", "Kettles", button("e1", "Close")).covered().needs_asking());
+        assert!(on("click e1", "shop", "Kettles", button("e1", "Close")).trusting_labels(true).covered().needs_asking());
     }
 
     #[test]
     fn what_a_control_is_does_not_say_what_a_click_does() {
-        for kind in ["link", "menu", "menuitem", "listitem", "treeitem", "cell", "heading", "tab", "combobox", "slider", "radio"] {
+        for kind in ["button", "toggle", "link", "menu", "menuitem", "listitem", "treeitem", "cell", "heading", "tab", "combobox", "slider", "radio"] {
             for name in ["Close", "Kettle 3", "File"] {
                 let click = on("click e1", "shop", "Kettles", control(kind, name, Field::No));
                 assert!(click.needs_asking() && !click.clone().by_the_user().needs_asking(), "{kind} {name}");
@@ -831,6 +883,23 @@ mod tests {
         let tab = |within| on("click e1", "chromium", "Kettles", control("tab", "Kettles", Field::No)).within(within).needs_asking();
         assert!(!tab(pages(&[])) && tab(None) && tab(pages(&["https://shop.example/"])));
         assert!(on("click e1", "shop", "Kettles", control("tab", "Kettles", Field::No)).within(pages(&[])).needs_asking());
+    }
+
+    #[test]
+    fn someone_can_choose_to_go_by_names() {
+        let on = |cmd: &str, kind, name: &str| on(cmd, "shop", "Kettles", control(kind, name, Field::No)).trusting_labels(true).needs_asking();
+        for (kind, name) in [("menu", "File"), ("menuitem", "Show details"), ("listitem", "Blue kettle"), ("cell", "Kettle 3"), ("heading", "Our kettles"), ("tab", "Details"), ("combobox", "Size")] {
+            assert!(!on("click e1", kind, name), "{kind} {name}");
+        }
+        for (kind, name) in [("menuitem", "Delete"), ("listitem", "Buy kettle"), ("cell", "Remove"), ("menu", ""), ("tab", "Turn off"), ("checkbox", "Next"), ("radio", "All"), ("slider", "Price"), ("link", "Kettle 3")] {
+            assert!(on("click e1", kind, name), "{kind} {name}");
+        }
+        assert!(on("drag e1 to e1", "listitem", "Blue kettle"));
+        // Links lead somewhere, and in a browser that's still where it goes instead of clicking.
+        let to = |class: &str, to: &str| super::tests::on("click e1", class, "Kettles", link("Kettle two", to)).within(pages(&["https://shop.example/"])).trusting_labels(true);
+        assert!(!to("chrome-shop.example__-Default", "https://shop.example/two").needs_asking() && to("chrome-shop.example__-Default", "https://shop.example/logout").needs_asking());
+        assert!(to("chromium", "https://shop.example/two").follows().is_some());
+        assert!(super::tests::on("click e1", "chromium", "Kettles", link("Kettle two", "https://shop.example/two")).trusting_labels(true).depends_on_the_page());
     }
 
     #[test]
@@ -893,9 +962,23 @@ mod tests {
 
     #[test]
     fn looking_around_does_not_ask() {
+        let tube = pages(&["https://www.youtube.com/watch?v=1"]);
         for (kind, name) in [("button", "Close"), ("button", "Next slide"), ("button", "Pause (k)"), ("button", "Play Any Song At All"), ("button", "Show more"), ("button", "Skip Ad"), ("button", "Page 2"), ("button", "Not now"), ("toggle", "Show sidebar")] {
-            assert!(!on("click e1", "shop", "Kettles", control(kind, name, Field::No)).needs_asking(), "{kind} {name:?}");
+            let on = |class: &str| on("click e1", class, "Kettles", control(kind, name, Field::No));
+            assert!(!on("mpv").needs_asking() && !on("chromium").within(tube.clone()).needs_asking(), "{kind} {name:?}");
+            // In an app or page nobody knows, only for someone who wants that.
+            for action in [on("shop"), on("chromium"), on("chromium").within(pages(&["https://shop.example/"])), on("chromium").within(pages(&["https://www.youtube.com/", "https://shop.example/"]))] {
+                assert!(action.needs_asking() && !action.trusting_labels(true).needs_asking(), "{kind} {name:?}");
+            }
         }
+        // On a known site too, every word has to be.
+        assert!(on("click e1", "chromium", "Kettles", button("e1", "Show my address")).within(tube).needs_asking());
+        // The browser's own buttons, but not whatever else is up there.
+        let own = |name: &str, within: Option<Vec<String>>| on("click e1", "chromium", "Kettles", button("e1", name)).within(within).needs_asking();
+        for name in ["Back", "Forward", "Reload", "New Tab", "Close"] {
+            assert!(!own(name, pages(&[])) && own(name, None) && own(name, pages(&["https://shop.example/"])), "{name}");
+        }
+        assert!(own("Show more", pages(&[])) && own("Next", pages(&[])) && own("Allow", pages(&[])));
         for cmd in ["key Escape", "key Tab", "key Down", "key ctrl+Page_Down", "key ctrl+c", "key XF86AudioPlay", "key f11"] {
             assert!(!asks(cmd, "shop", "Kettles", ""), "{cmd}");
         }
@@ -906,6 +989,9 @@ mod tests {
             assert!(!on(cmd, "signal", "Sam", control("entry", "Message", Field::Text)).needs_asking(), "{cmd}");
         }
         assert!(!on(r#"type "One\nTwo\n""#, "org.gnome.TextEditor", "Notes", control("text", "", Field::Text)).needs_asking());
+        // An editor can have a shell in it, or someone to talk to.
+        let code = |field: &str| on(r#"type "One\n""#, "code", "Notes", control("entry", field, Field::Text)).needs_asking();
+        assert!(!code("notes.txt") && code("Terminal 1, bash") && code("Chat Input"));
         assert!(!asks("key space", "mpv", "Cats", ""));
     }
 
@@ -926,7 +1012,8 @@ mod tests {
         let click = |page: &str, name: &str| on("click e1", "chromium", "Talk", button("e1", name)).within(pages(&[page])).needs_asking();
         let (tube, call) = ("https://www.youtube.com/watch?v=1", "https://talk.example/room");
         assert!(!click(tube, "Unmute") && click(call, "Unmute") && click(call, "Video") && click(call, "Turn on camera"));
-        assert!(!click(call, "Show more"));
+        let trusting = |name: &str| on("click e1", "chromium", "Talk", button("e1", name)).within(pages(&[call])).trusting_labels(true).needs_asking();
+        assert!(trusting("Unmute") && trusting("Video") && !trusting("Show more"));
     }
 
     #[test]
@@ -982,8 +1069,8 @@ mod tests {
             assert!(!other.allowed(Some(&agreed), false), "{other:?}");
         }
         // Even one that wouldn't have been asked about: it isn't what they said yes to.
-        let harmless = click("e1", "Next page", "Sam", "0x1");
-        assert!(harmless.allowed(None, false) && !harmless.allowed(Some(&agreed), false) && !harmless.allowed(None, true));
+        let harmless = click("e1", "Next page", "Sam", "0x1").trusting_labels(true);
+        assert!(harmless.allowed(None, false) && !harmless.allowed(Some(&agreed.clone().trusting_labels(true)), false) && !harmless.allowed(None, true));
         // A new message elsewhere changes nothing.
         assert!(click("e1", "Send", "(3) Sam", "0x1").allowed(Some(&agreed), false));
         // The same key with other text is another message, and another command another command.

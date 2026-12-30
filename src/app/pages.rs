@@ -553,12 +553,17 @@ impl App {
 
     fn safety(&mut self, ui: &mut Ui, look: &Look) {
         w::title(ui, look, "Safety");
-        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, runs a command that may change something, or presses something it can't tell the effect of. Press Enter or Escape, or say yes or no. It waits until you do, and a yes is only for the one action it shows. Commands that only look, like ls, run at once. It never types passwords.");
+        w::small(ui, look.muted, "Handsfree asks before it sends, buys, deletes or installs something, runs a command that may change something, or uses something in an app or page whose effect it can't be sure of. Press Enter or Escape, or say yes or no. It waits until you do, and a yes is only for the one action it shows. Commands that only look, like ls, run at once. It never types passwords.");
         let mut changed = false;
 
         w::group(ui, look, "While it works");
         w::row(ui, look, "Let go when I move the mouse", "It pauses, and you carry on from where it was.", |ui| {
             changed |= w::switch(ui, look, "Let go when I move the mouse", &mut self.settings.safety.yield_to_mouse);
+        });
+
+        w::group(ui, look, "Fewer questions");
+        w::row(ui, look, "Trust what things are called", "Less safe. Buttons, links, menus, lists and search fields with harmless names, like “Next” or “Search”, go ahead in every app and page, but any of them can lie about what it does. What says it sends, buys or deletes, and commands that may change something, still ask.", |ui| {
+            changed |= w::switch(ui, look, "Trust what things are called", &mut self.settings.safety.trust_labels);
         });
 
         w::group(ui, look, "Never look at");

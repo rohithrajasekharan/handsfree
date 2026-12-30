@@ -365,6 +365,22 @@ impl A11y {
         tokio::time::timeout(PATIENCE, text(bus, r, 0)).await.context("the app was too slow to say what's written")?
     }
 
+    /// How many characters stay in front of what's typed next, if the rest is selected
+    /// and gives way to it.
+    pub async fn kept(&self, node: &Node) -> Result<Option<usize>> {
+        const TEXT: &str = "org.a11y.atspi.Text";
+        let r = self.reference(node)?;
+        let bus = self.bus().await?;
+        let look = async {
+            if call::<_, i32>(bus, &r, TEXT, "GetNSelections", &()).await? != 1 {
+                return Ok(None);
+            }
+            let (own, (from, to)): (String, (i32, i32)) = tokio::try_join!(call(bus, &r, TEXT, "GetText", &(0i32, -1i32)), call(bus, &r, TEXT, "GetSelection", &(0i32,)))?;
+            Ok(gives_way(&own, from, to))
+        };
+        tokio::time::timeout(PATIENCE, look).await.context("the app was too slow to say what's selected")?
+    }
+
     fn reference(&self, node: &Node) -> Result<Ref> {
         let ids = self.ids.lock().unwrap();
         let (key, _) = ids.iter().find(|(_, n)| node.id[1..].parse() == Ok(**n)).context("unknown control")?;
@@ -515,6 +531,13 @@ async fn around(bus: &Connection, from: Ref) -> Result<Vec<(Ref, u32)>> {
     anyhow::bail!("it's in no window")
 }
 
+/// Where a selection that runs to the end of a text starts. Not if there are other
+/// things in the text, which count as one character each.
+fn gives_way(text: &str, from: i32, to: i32) -> Option<usize> {
+    let (from, to) = (from.min(to), from.max(to));
+    (from >= 0 && from < to && to as usize == text.chars().count() && !text.contains('\u{fffc}')).then_some(from as usize)
+}
+
 async fn page_address(bus: &Connection, page: &Ref) -> Result<String> {
     // Chromium's name for it, then Firefox's.
     for name in ["URI", "DocURL"] {
@@ -630,6 +653,16 @@ mod tests {
     fn a_link_without_an_address_leads_nowhere() {
         assert!(is_place("https://example.com/a#part") && is_place("http://example.com/"));
         assert!(!is_place("") && !is_place("https://example.com/#") && !is_place("javascript:void(0)") && !is_place("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn typing_replaces_what_is_selected() {
+        assert_eq!(gives_way("shop.example/älter", 0, 18), Some(0));
+        assert_eq!(gives_way("shop.example/älter", 18, 4), Some(4));
+        for (from, to) in [(0, 0), (0, 5), (18, 18), (-1, -1), (0, 40)] {
+            assert_eq!(gives_way("shop.example/älter", from, to), None, "{from} {to}");
+        }
+        assert_eq!(gives_way("a\u{fffc}", 0, 2), None);
     }
 
     #[test]

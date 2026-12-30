@@ -133,7 +133,7 @@ and used at once.
 | General | start and stop handsfree, change the shortcut by pressing it, put an icon on the left, center or right of the Omarchy bar, start at login |
 | Model | who answers, their key, which model, how hard it works, and a button that times it |
 | Voice | download the speech model, pick a microphone, and a test that shows whether it hears you and not your speakers |
-| Safety | how long it waits for an answer, and the apps it never looks at |
+| Safety | whether it lets go when you move the mouse, whether it trusts what buttons are called, and the apps it never looks at |
 | Your config | everything it read from your Omarchy and Hyprland files, searchable |
 
 The bar icon is an Omarchy plugin. Click it for the app, right-click to talk or
@@ -260,27 +260,31 @@ its own earlier tools, not times that could be compared with these.
   as its own and approve nothing. If a question is too long to show in full, the action
   isn't done.
 - What the model may do without asking is a fixed list: open apps, addresses and files
-  that aren't programs, go to where a link in a browser leads, pick, open and close the
-  browser's tabs, scroll, move around with keys, write in a field, press Enter in a
-  search field, use Omarchy's own shortcuts except those that paste, record, share or
-  switch something off, and press buttons whose English name says they only show, close
-  or play something, such as "Next", "Close" or "Show more".
+  that aren't programs, go to where a link in a browser leads, use the browser's own
+  tabs and its Back, Forward, Reload, New Tab and Close buttons, scroll, move around with
+  keys, click into a field and write in it, press Enter in the address bar or for a new
+  line in a text editor it knows, and use Omarchy's own shortcuts except those that
+  paste, record, share or switch something off.
 - It doesn't click a link for that, because a page can make a click do anything. It
   reads the link's address from the browser and types it into the address bar. An
   address that looks like it does something, such as `/logout` or `/delete`, asks first.
-- Everything else asks first: menus, list items, table cells, headings, a page's own
-  tabs, switches and choices, whatever they're called, buttons with any other name or in
-  another language, controls and places without a name, anything that something else is
-  on top of, dragging, other keys, your own shortcuts that do more than open an app, and
-  keys for a program in a terminal. So does an app that doesn't say what has the
-  keyboard, except for keys that only move around.
-- On YouTube, Netflix, Twitch, Vimeo, Prime Video, Disney+, Apple TV and Spotify it does
-  click links to the same sites, tabs and sliders, and uses the keys for playing. It
-  knows them by the address the browser gives, not by a title, which any page can choose.
+- Everything else in an app or page asks first, whatever it's called: buttons, switches,
+  menus, list items, table cells, headings, a page's own tabs, choices, Enter in a search
+  field, controls and places without a name, anything that something else is on top of,
+  dragging, other keys, your own shortcuts that do more than open an app, and keys for a
+  program in a terminal. An app chooses those names itself, so "Next" could buy something.
+- The exceptions are places whose controls are known. On YouTube, Netflix, Twitch, Vimeo,
+  Prime Video, Disney+, Apple TV and Spotify, and in mpv, VLC and Omaview, it uses the
+  controls for playing and looking around, and links to the same sites. On Google, Bing,
+  DuckDuckGo and Brave Search it presses Enter in the search field. It knows a site by the
+  address the browser gives, not by a title, which any page can choose.
+- **Trust what things are called**, under Safety, is for fewer questions, and is off
+  unless you turn it on. Buttons, links, menus, lists and search fields with harmless
+  names then go ahead in every app and page. That's less safe: a page that calls its buy
+  button "Next page" isn't seen through. What says it sends, buys or deletes, and commands
+  that may change something, still ask.
 - What you name yourself, in words it understands without the model, such as "click
   Next" or "type hello", is done at once unless it's known to send, buy or delete.
-- For buttons and search fields it goes by the name an app or page gives them. One that
-  calls its buy button "Next page" isn't seen through.
 - Commands that only look, such as `ls`, `cat` and `git status`, run at once.
   Any other command, in a shell or typed into a terminal, is shown in full and
   waits for your answer: Enter or Escape, or say "yes" or "no". Only what you say
@@ -342,6 +346,7 @@ cursor = "fast"            # "instant", or "slow" to follow along
 
 [safety]
 yield_to_mouse = true
+# trust_labels = true      # fewer questions, but less safe: see "Safety and privacy"
 
 [voice]
 listen_on_open = true

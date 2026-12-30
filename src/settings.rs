@@ -89,6 +89,11 @@ pub struct Safety {
     _confirm_seconds: IgnoredAny,
     /// Let go when you move the mouse.
     pub yield_to_mouse: bool,
+    /// Go by what buttons, links, menus, lists and search fields are called in any
+    /// app or page, instead of asking. They can be called anything. It's only
+    /// written when it's on, so older versions can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trust_labels: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -127,7 +132,7 @@ impl Default for Ui {
 
 impl Default for Safety {
     fn default() -> Self {
-        Self { _confirm_seconds: IgnoredAny, yield_to_mouse: true }
+        Self { _confirm_seconds: IgnoredAny, yield_to_mouse: true, trust_labels: false }
     }
 }
 
@@ -185,5 +190,9 @@ mod tests {
         // Files from before nothing went ahead on a timer still load, and forget about it.
         let old: Settings = toml::from_str("[safety]\nconfirm_seconds = 3\nyield_to_mouse = false").unwrap();
         assert!(!old.safety.yield_to_mouse && !toml::to_string_pretty(&old).unwrap().contains("confirm_seconds"));
+        // What an app calls its buttons counts for something only if you say so.
+        assert!(!old.safety.trust_labels && !toml::to_string_pretty(&old).unwrap().contains("trust_labels"));
+        let on: Settings = toml::from_str("[safety]\ntrust_labels = true").unwrap();
+        assert!(on.safety.trust_labels && toml::from_str::<Settings>(&toml::to_string_pretty(&on).unwrap()).unwrap() == on);
     }
 }
