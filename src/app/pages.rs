@@ -444,7 +444,7 @@ impl App {
             ui.add_space(16.0);
             w::card(ui, look, look.accent, |ui| {
                 w::text(ui, look, "Talking to handsfree needs speech models.");
-                w::small(ui, look.muted, "A 290 MB download, once. Until then you can type.");
+                w::small(ui, look.muted, "A 145 MB download, once. Until then you can type.");
                 ui.add_space(6.0);
                 if self.working.is_some() {
                     let done = voice::progress();

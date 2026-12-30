@@ -78,7 +78,7 @@ pub fn run(options: Options) -> Result<()> {
     }
     println!("\nThe Handsfree app goes in the app launcher{}", if plugin::shell_present() { ", with a plugin for its icon in the Omarchy bar" } else { "" });
     if options.voice && !voice::installed() || voice::outdated() {
-        println!("\nSpeech models: up to 290 MB into {}", tilde(&voice::model_dir().to_string_lossy()));
+        println!("\nSpeech models: up to 145 MB into {}", tilde(&voice::model_dir().to_string_lossy()));
     }
     if options.dry_run {
         println!("\nNothing was changed. Run without --dry-run to apply this.");

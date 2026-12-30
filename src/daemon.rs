@@ -415,12 +415,13 @@ impl Daemon {
     /// Turn the microphone on or off, if voice is set up.
     fn listen(&mut self, on: bool) {
         if self.voice.is_none() && voice::installed() {
-            let agent = self.agent.clone();
-            let known = move |text: &str| {
+            let (agent, also) = (self.agent.clone(), self.agent.clone());
+            let request = move |text: &str| {
                 let reflex = agent.reflex();
                 spoken_yes(text).is_some() || is_filler(text) || recognised(&reflex, &reflex.understand(text))
             };
-            self.voice = Some(Voice::start(self.heard.clone(), Arc::new(known)));
+            let known = voice::Known { request: Box::new(request), names: Box::new(move |text| also.reflex().names(text)) };
+            self.voice = Some(Voice::start(self.heard.clone(), known));
         }
         let Some(voice) = &self.voice else { return };
         if on {

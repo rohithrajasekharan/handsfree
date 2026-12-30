@@ -1,6 +1,6 @@
 [package]
 name = "handsfree"
-version = "0.6.9"
+version = "0.7.0"
 edition = "2024"
 description = "Realtime computer use for Omarchy: say or type it, and it happens on your desktop"
 license = "MIT"
@@ -8,7 +8,7 @@ repository = "https://github.com/rohithrajasekharan/handsfree"
 
 [features]
 default = ["voice"]
-voice = ["dep:sherpa-onnx"]
+voice = ["dep:sherpa-onnx", "dep:tinyasr"]
 
 [dependencies]
 anthropic = "0.5"
@@ -30,6 +30,7 @@ serde_json = "1"
 sherpa-onnx = { version = "=2.0.4", optional = true }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 tiny-skia = "0.12"
+tinyasr = { path = "vendor/tinyasr", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal"] }
 toml = "1"
 wayland-client = "0.31"

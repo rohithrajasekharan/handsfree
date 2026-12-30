@@ -30,11 +30,16 @@ const SHA256: &str = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc3
 /// Silero's detector of whether someone is speaking.
 const DETECTOR: &str = "silero_vad.int8.onnx";
 const DETECTOR_SHA256: &str = "c36d490aff5ab924ca6c7aeec4d8f6bd3d22db6fa17611b9c5b17eae58ac3a20";
-/// A bigger relative for a second try. It knows many more names ("YouTube" was
-/// "you too" to the small one in half the tests) but takes three times as long.
-const SECOND: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-redux-int4.tar.bz2";
-const SECOND_SHA256: &str = "0cc7fa4710d239af90ef0970e36e7fb3c217b5d9191e3592459121e4e2ef5bfe";
 const URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/";
+/// Telegram's TinyASR for a second try. It can be told which names to expect, which
+/// the first can't, but often hears nothing in a single word like "stop".
+const SECOND: &str = "en-ru-uk.tzf";
+const SECOND_DETECTOR: &str = "silero_vad.onnx";
+const SECOND_FILES: [(&str, &str); 2] = [
+    (SECOND_DETECTOR, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"),
+    (SECOND, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"),
+];
+const SECOND_URL: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/";
 
 pub fn model_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
@@ -50,14 +55,19 @@ fn second_dir() -> PathBuf {
 /// How much of the download is here, from 0 to 1.
 pub fn progress() -> f32 {
     const SIZE: f32 = 108_035_095.0;
-    const SECOND_SIZE: f32 = 182_245_740.0;
-    let here = |of: &str| std::fs::metadata(partial(of)).map_or(0.0, |m| m.len() as f32);
-    let first = if installed() { SIZE } else { here("speech") };
-    ((first + here("second")) / (SIZE + SECOND_SIZE)).min(1.0)
+    const SECOND_SIZE: f32 = 33_400_935.0;
+    let size = |file: PathBuf| std::fs::metadata(file).map_or(0.0, |m| m.len() as f32);
+    let first = if installed() { SIZE } else { size(partial()) };
+    ((first + size(fresh("second").join(format!("{SECOND}.gz")))) / (SIZE + SECOND_SIZE)).min(1.0)
 }
 
-fn partial(of: &str) -> PathBuf {
-    model_dir().with_file_name(format!("{of}.tar.bz2.part"))
+fn partial() -> PathBuf {
+    model_dir().with_file_name("speech.tar.bz2.part")
+}
+
+/// Where a model is put together, so that a half-finished one is never used.
+fn fresh(of: &str) -> PathBuf {
+    model_dir().with_file_name(format!("{of}.new"))
 }
 
 pub fn installed() -> bool {
@@ -65,15 +75,15 @@ pub fn installed() -> bool {
 }
 
 fn complete() -> bool {
-    installed() && second_dir().join("tokens.txt").is_file()
+    installed() && second_dir().join(SECOND).is_file()
 }
 
-/// Whether voice was set up by an earlier version, which had less to download.
+/// Whether voice was set up by an earlier version, which had other models.
 pub fn outdated() -> bool {
     cfg!(feature = "voice") && !complete() && (installed() || model_dir().with_file_name("voice").join("tokens.txt").is_file())
 }
 
-/// Download the model, check it, and unpack it.
+/// Download the models, check them, and unpack them.
 pub fn install() -> Result<()> {
     if !cfg!(feature = "voice") {
         bail!("this handsfree was built without voice");
@@ -83,13 +93,13 @@ pub fn install() -> Result<()> {
     std::fs::create_dir_all(parent)?;
     if !installed() {
         println!("Downloading the speech model (108 MB)…");
-        unpack("speech", NAME, SHA256, &dir, |model| fetch(DETECTOR, DETECTOR_SHA256, &model.join("detector.onnx")))?;
+        first(&dir)?;
         // The one it replaces, which nothing uses any more.
         let _ = std::fs::remove_dir_all(parent.join("voice"));
     }
     if !complete() {
-        println!("Downloading the second speech model, for names (182 MB)…");
-        if let Err(e) = unpack("second", SECOND, SECOND_SHA256, &second_dir(), |_| Ok(())) {
+        println!("Downloading the second speech model, for names (35 MB)…");
+        if let Err(e) = second(&second_dir()) {
             // Talking works without it.
             eprintln!("The second speech model isn't here yet ({e:#}). Run `handsfree setup --voice` to try again.");
         }
@@ -97,18 +107,17 @@ pub fn install() -> Result<()> {
     Ok(())
 }
 
-/// Download a model and put it at `place`, whole or not at all.
-fn unpack(of: &str, name: &str, sha256: &str, place: &std::path::Path, add: impl Fn(&std::path::Path) -> Result<()>) -> Result<()> {
-    // Unpack beside the final place, so a half-unpacked model is never used.
-    let fresh = model_dir().with_file_name(format!("{of}.new"));
+/// Download the first model and put it at `place`, whole or not at all.
+fn first(place: &std::path::Path) -> Result<()> {
+    let fresh = fresh("speech");
     let _ = std::fs::remove_dir_all(&fresh);
     std::fs::create_dir_all(&fresh)?;
-    let archive = partial(of);
-    fetch(name, sha256, &archive)?;
+    let archive = partial();
+    fetch(&format!("{URL}{NAME}"), SHA256, &archive)?;
     run("tar", &["-xjf".as_ref(), archive.as_ref(), "-C".as_ref(), fresh.as_ref(), "--exclude=test_wavs".as_ref()])?;
     // The archive wraps it in a folder or two.
     let model = holding(&fresh, "tokens.txt", 3).context("the download holds no speech model")?;
-    add(&model)?;
+    fetch(&format!("{URL}{DETECTOR}"), DETECTOR_SHA256, &model.join("detector.onnx"))?;
     let _ = std::fs::remove_dir_all(place);
     std::fs::rename(&model, place)?;
     let _ = std::fs::remove_dir_all(&fresh);
@@ -125,13 +134,27 @@ fn holding(dir: &std::path::Path, name: &str, depth: usize) -> Option<PathBuf> {
     if depth == 0 { None } else { inside.filter_map(|d| holding(&d, name, depth - 1)).next() }
 }
 
+/// The same for the second model. Takes the place of the one before 0.7.0, too.
+fn second(place: &std::path::Path) -> Result<()> {
+    let fresh = fresh("second");
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh)?;
+    for (file, sha256) in SECOND_FILES {
+        let packed = fresh.join(format!("{file}.gz"));
+        fetch(&format!("{SECOND_URL}{file}.gz"), sha256, &packed)?;
+        run("gzip", &["-d".as_ref(), packed.as_ref()])?;
+    }
+    let _ = std::fs::remove_dir_all(place);
+    std::fs::rename(&fresh, place)?;
+    Ok(())
+}
+
 fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
     let status = std::process::Command::new(program).args(args).status().with_context(|| format!("running {program}"))?;
     if status.success() { Ok(()) } else { bail!("{program} failed ({status})") }
 }
 
-fn fetch(name: &str, sha256: &str, to: &std::path::Path) -> Result<()> {
-    let url = format!("{URL}{name}");
+fn fetch(url: &str, sha256: &str, to: &std::path::Path) -> Result<()> {
     run("curl", &["-fL".as_ref(), "--progress-bar".as_ref(), "-o".as_ref(), to.as_ref(), url.as_ref()])?;
     let sum = std::process::Command::new("sha256sum").arg(to).output()?;
     if !String::from_utf8_lossy(&sum.stdout).starts_with(sha256) {
@@ -141,8 +164,16 @@ fn fetch(name: &str, sha256: &str, to: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether words are something handsfree can act on as they are.
-pub type Known = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// What handsfree knows, to hear by.
+pub struct Known {
+    /// Whether words are something it can act on as they are.
+    pub request: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    /// Names that may have been said, given what was heard, the likeliest first; and
+    /// whether it's likely to be one of them.
+    pub names: Box<dyn Fn(&str) -> Names + Send + Sync>,
+}
+
+pub type Names = (Vec<String>, bool);
 
 #[cfg(feature = "voice")]
 pub use engine::Voice;
@@ -184,7 +215,8 @@ mod engine {
     const RATE: i32 = 16_000;
     /// 80 ms.
     const CHUNK: usize = RATE as usize * 80 / 1000;
-    /// The model takes about a second to load, so keep it for a while.
+    const THREADS: usize = 3;
+    /// The first model takes about a second to load, so keep it for a while.
     const KEEP: Duration = Duration::from_secs(600);
     /// How long a headset has to be quiet before its microphone is used again:
     /// longer than a page takes to start a video, or the gap between two songs.
@@ -241,29 +273,43 @@ mod engine {
     /// Loaded after the first, so that can start listening.
     enum Second {
         None,
-        Loading(std::thread::JoinHandle<Option<OfflineRecognizer>>),
-        Ready(OfflineRecognizer),
+        Loading(std::thread::JoinHandle<Option<tinyasr::Models>>),
+        Ready(Box<tinyasr::Models>),
     }
 
     impl Second {
         fn load(dir: PathBuf) -> Self {
-            if !dir.join("tokens.txt").is_file() {
+            if !dir.join(SECOND).is_file() {
                 return Self::None;
             }
-            Self::Loading(std::thread::spawn(move || recognizer(&dir)))
+            Self::Loading(std::thread::spawn(move || {
+                let mut models = tinyasr::Models::load_file(dir.join(SECOND), dir.join(SECOND_DETECTOR)).ok()?;
+                models.set_threads(THREADS);
+                Some(models)
+            }))
         }
 
-        fn read(&mut self, sound: &[f32]) -> Option<String> {
+        fn read(&mut self, sound: &[f32], (names, likely): Names) -> Option<String> {
+            /// As many as it takes.
+            const NAMES: usize = 64;
+            /// How much it leans towards them. Any more than its usual when no name was
+            /// said, and "close the popup" turns into "Claude support".
+            const LEAN: f32 = 2.5;
             if let Self::Loading(_) = self {
                 let Self::Loading(thread) = std::mem::replace(self, Self::None) else { unreachable!() };
                 match thread.join() {
-                    Ok(Some(recognizer)) => *self = Self::Ready(recognizer),
+                    Ok(Some(models)) => *self = Self::Ready(Box::new(models)),
                     _ => log::note("the second speech model didn't load"),
                 }
             }
-            let Self::Ready(recognizer) = self else { return None };
-            // It knows other languages too, and takes mumbling for them.
-            Some(read(recognizer, sound)).filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_alphabetic() || c < '\u{250}'))
+            let Self::Ready(models) = self else { return None };
+            let mut reading = tinyasr::Transcription::new(models, "en", tinyasr::DEFAULT_BEAM).ok()?;
+            let names: Vec<&str> = names.iter().take(NAMES).map(String::as_str).collect();
+            reading.set_context_phrases(&names, if likely { LEAN } else { tinyasr::DEFAULT_CONTEXT_SCORE });
+            reading.push(&padded(sound));
+            reading.finish();
+            let said: String = reading.flatten().map(|w| if w.join { w.text } else { format!(" {}", w.text) }).collect();
+            Some(tidy(&said)).filter(|t| !t.is_empty())
         }
     }
 
@@ -277,7 +323,7 @@ mod engine {
         config.model_config.transducer.joiner = Some(part("joiner")?);
         config.model_config.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
         config.model_config.model_type = Some("nemo_transducer".into());
-        config.model_config.num_threads = 3;
+        config.model_config.num_threads = THREADS as i32;
         config.model_config.provider = Some("cpu".into());
         config.decoding_method = Some("greedy_search".into());
         OfflineRecognizer::create(&config)
@@ -285,13 +331,17 @@ mod engine {
 
     fn read(recognizer: &OfflineRecognizer, sound: &[f32]) -> String {
         let stream = recognizer.create_stream();
-        // They're used to a moment of silence on both sides.
+        stream.accept_waveform(RATE, &padded(sound));
+        recognizer.decode(&stream);
+        stream.get_result().map(|r| tidy(&r.text)).unwrap_or_default()
+    }
+
+    /// The models are used to a moment of silence on both sides.
+    fn padded(sound: &[f32]) -> Vec<f32> {
         let mut padded = vec![0.0; RATE as usize / 5];
         padded.extend_from_slice(sound);
         padded.resize(padded.len() + RATE as usize / 4, 0.0);
-        stream.accept_waveform(RATE, &padded);
-        recognizer.decode(&stream);
-        stream.get_result().map(|r| tidy(&r.text)).unwrap_or_default()
+        padded
     }
 
     /// Kept from before a sentence, since its first letter can be soft.
@@ -320,7 +370,7 @@ mod engine {
             Ok(Self { recognizer, detector, sound: vec![], speaking: false, quiet: 0, looked: 0, took: Duration::ZERO, last: String::new(), second: Second::load(dir.join("second")), room: VecDeque::new(), other: None })
         }
 
-        pub fn hear(&mut self, samples: &[f32], known: &dyn Fn(&str) -> bool) -> Option<Heard> {
+        pub fn hear(&mut self, samples: &[f32], known: &Known) -> Option<Heard> {
             let louder = self.louder(samples);
             self.detector.accept_waveform(&louder);
             // Only whether there's speech is of use, not its idea of sentences.
@@ -348,8 +398,8 @@ mod engine {
             if self.quiet == PAUSE || full {
                 self.look();
                 // Now, so it's ready by the time they turn out to be done.
-                if !self.last.is_empty() && !known(&self.last) {
-                    self.other = self.second.read(&self.sound).filter(|o| *o != self.last);
+                if !self.last.is_empty() && !(known.request)(&self.last) {
+                    self.other = self.second.read(&self.sound, (known.names)(&self.last)).filter(|o| *o != self.last);
                 }
             }
             if self.quiet >= END || full {
@@ -893,7 +943,7 @@ mod engine {
                         ears.forget();
                     }
                     for samples in samples {
-                        if let Some(heard) = ears.hear(&samples, &*known)
+                        if let Some(heard) = ears.hear(&samples, &known)
                             && !source.may_be_the_computer()
                         {
                             let _ = out.send(heard);
@@ -922,6 +972,10 @@ mod engine {
             assert!(recording("head -c 2560 /dev/zero; exec sleep 20").stirs(Duration::from_secs(5)), "a whole one");
             let mut over = recording("exit");
             assert!(over.stirs(Duration::from_secs(5)) && over.read().is_err(), "the end");
+        }
+
+        fn knowing(all: bool) -> Known {
+            Known { request: Box::new(move |_| all), names: Box::new(|_| (vec!["YouTube".into()], true)) }
         }
 
         fn moment(loudness_db: f32) -> Vec<f32> {
@@ -972,7 +1026,35 @@ mod engine {
             super::super::install().unwrap();
             assert!(super::super::installed() && !super::super::outdated() && !old.exists());
             let mut ears = Ears::load(&super::super::model_dir()).unwrap();
-            assert!(ears.hear(&[0.0; CHUNK], &|_| true).is_none());
+            assert!(ears.hear(&[0.0; CHUNK], &knowing(true)).is_none());
+        }
+
+        /// `VOICE_DIRS=dir cargo test -- --ignored voice_survives`: nothing that comes out of
+        /// a microphone may bring the second model down, and handsfree with it.
+        #[test]
+        #[ignore]
+        fn voice_survives_odd_sounds() {
+            let mut second = Second::load(PathBuf::from(std::env::var("VOICE_DIRS").unwrap()).join("second"));
+            let second_of = |f: &dyn Fn(usize) -> f32, n: usize| (0..n).map(f).collect::<Vec<f32>>();
+            let rate = RATE as usize;
+            let mut seed = 1u32;
+            let noise: Vec<f32> = (0..LONGEST + CHUNK).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); seed as f32 / u32::MAX as f32 * 2.0 - 1.0 }).collect();
+            let names = || ((0..200).map(|i| ["", " ", "日本語", "Ünï (x)", "YouTube", "a"][i % 6].repeat(i % 5 + 1)).collect(), true);
+            for (what, sound) in [
+                ("nothing", vec![]),
+                ("one sample", vec![0.5]),
+                ("silence", vec![0.0; rate]),
+                ("a click", second_of(&|i| (i == 800) as u8 as f32, rate / 10)),
+                ("a hum", second_of(&|i| (i as f32 * 0.03).sin(), rate * 3)),
+                ("overdriven", second_of(&|i| if i / 40 % 2 == 0 { 1.0 } else { -1.0 }, rate * 3)),
+                ("not a number", vec![f32::NAN; rate]),
+                ("noise, as long as it gets", noise),
+            ] {
+                let started = Instant::now();
+                let said = second.read(&sound, names());
+                println!("{what}: {said:?} in {:?}", started.elapsed());
+            }
+            assert!(matches!(second, Second::Ready(_)));
         }
 
         /// `VOICE_DIRS=dir VOICE_LIST=list cargo test -- --ignored voice_understands --nocapture`, with
@@ -982,7 +1064,11 @@ mod engine {
         fn voice_understands_commands() {
             use crate::{omarchy::{apps, config}, reflex::Reflex};
             let reflex = Reflex::new(config::read().unwrap().into(), apps::installed(), apps::themes());
+            let reflex = std::sync::Arc::new(reflex);
             let mut ears = Ears::load(&PathBuf::from(std::env::var("VOICE_DIRS").unwrap())).unwrap();
+            let (asked, named) = (reflex.clone(), reflex.clone());
+            let knows = Known { request: Box::new(move |t| asked.plan(&asked.understand(t)).rest.is_none()), names: Box::new(move |t| named.names(t)) };
+            let known = &knows.request;
             let same = |a: &str, b: &str| {
                 let (a, b) = (reflex.plan(a), reflex.plan(b));
                 a == b && a.rest.is_none()
@@ -1016,9 +1102,8 @@ mod engine {
                 samples.extend(bytes[data..].as_chunks::<2>().0.iter().enumerate().map(|(i, b)| i16::from_le_bytes(*b) as f32 / 32768.0 * softer + hiss(i)));
                 samples.extend(quiet(5, 19_200));
                 let (mut parts, mut others) = (vec![], vec![]);
-                let known = |t: &str| reflex.plan(&reflex.understand(t)).rest.is_none();
                 for chunk in samples.as_chunks::<CHUNK>().0 {
-                    if let Some(Heard::Final(text, other)) = ears.hear(chunk, &known)
+                    if let Some(Heard::Final(text, other)) = ears.hear(chunk, &knows)
                         && !text.is_empty()
                     {
                         others.push(other.unwrap_or_else(|| text.clone()));
@@ -1067,7 +1152,7 @@ mod engine {
                         if afresh {
                             ears.forget();
                         }
-                        let heard = chunks.iter().filter_map(|c| ears.hear(c, &|_| false)).last();
+                        let heard = chunks.iter().filter_map(|c| ears.hear(c, &knowing(false))).last();
                         slowest = slowest.max(t.elapsed());
                         total += t.elapsed();
                         match heard {

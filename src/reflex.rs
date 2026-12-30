@@ -265,6 +265,28 @@ impl Reflex {
         names.within(name, NEAR, CLEAR).filter(|n| as_long(n)).map(|n| format!("open {n}")).filter(|m| self.plan(m).rest.is_none())
     }
 
+    /// Names that may be in something heard, the likeliest first, and whether it's
+    /// likely to be one of them.
+    pub fn names(&self, heard: &str) -> (Vec<String>, bool) {
+        let name = strip_open(heard);
+        let sounds_like = name.unwrap_or(heard);
+        let mut names: Vec<&str> = vec![];
+        // "Mirror screen to TV (experimental)" is said without the last word.
+        for known in self.apps.iter().map(|a| a.name.split(" (").next().unwrap_or(&a.name)).chain(SITES.iter().map(|s| s.0)) {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(known)) {
+                names.push(known);
+            }
+        }
+        names.sort_by_cached_key(|n| (crate::sounds::apart(n, sounds_like) * 1000.0) as u32);
+        let words = |t: &str| t.split_whitespace().count();
+        // "Open" itself is often misheard: "Auburn Stada" is "open Instagram".
+        let likely = match name {
+            Some(name) => words(name) <= 4,
+            None => (2..=4).contains(&words(heard)) && !VERB_FIRST.is_match(heard) && !has_verb(heard),
+        };
+        (names.into_iter().map(str::to_string).collect(), likely)
+    }
+
     /// Whether a misheard request may be remembered as meaning this: one plain
     /// action, harmless if it turns out to be wrong.
     pub fn teachable(&self, means: &str) -> bool {
@@ -695,6 +717,8 @@ fn words(text: &str) -> Vec<String> {
         .replace("fullscreen", "full screen")
         .replace("screen shot", "screenshot")
         .replace("files", "file manager")
+        // Here it's what the menu is called, not what to do with it.
+        .replace("toggle menu", "togglemenu")
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .filter_map(|w| {
@@ -722,6 +746,10 @@ fn words(text: &str) -> Vec<String> {
             .to_string())
         })
         .collect();
+    // Without saying which, it's the one with everything in it.
+    if matches!(out.iter().map(String::as_str).collect::<Vec<_>>()[..], ["menu"] | ["main", "menu"]) {
+        out = vec!["omarchy".into(), "menu".into()];
+    }
     out.sort();
     out.dedup();
     out
@@ -799,6 +827,9 @@ mod tests {
                     bind("SUPER + SHIFT + Y", "YouTube", false),
                     bind("SUPER + SHIFT + F", "File manager", false),
                     bind("XF86AudioPause", "Pause", false),
+                    bind("SUPER + CTRL + O", "Toggle menu", false),
+                    bind("SUPER + SPACE", "Omarchy menu", false),
+                    bind("SUPER + ESCAPE", "System menu", false),
                 ],
                 ..Default::default()
             }),
@@ -817,6 +848,40 @@ mod tests {
                 other => format!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_menu_without_a_name_is_the_main_one() {
+        let r = reflex();
+        for (said, menu) in [
+            ("open menu", "Omarchy menu"),
+            ("Open the menu.", "Omarchy menu"),
+            ("menu", "Omarchy menu"),
+            ("show me the main menu", "Omarchy menu"),
+            ("open omarchy menu", "Omarchy menu"),
+            ("toggle the menu", "Omarchy menu"),
+            ("toggle menu", "Toggle menu"),
+            ("open the toggle menu", "Toggle menu"),
+            ("open system menu", "System menu"),
+        ] {
+            assert_eq!(r.shortcut(&said.to_lowercase()).map(|b| b.description.as_str()), Some(menu), "{said}");
+            assert!(matches!(&r.plan(said).steps[..], [Do::Shortcut(s)] if s.0.description == menu), "{said}");
+        }
+    }
+
+    #[test]
+    fn expects_the_names_that_sound_alike() {
+        let r = reflex();
+        let (names, likely) = r.names("Open Spotted Fly.");
+        assert!(likely && names[0].eq_ignore_ascii_case("spotify"), "{names:?}");
+        let mut once: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), names.len(), "an app and a site of one name count once");
+        assert!(r.names("Auburn Stada.").1);
+        assert!(!r.names("Stop.").1);
+        assert!(!r.names("Close the popup.").1);
+        assert!(!r.names("Open the photo of the steam train.").1);
     }
 
     #[test]

@@ -70,7 +70,7 @@ enum Command {
         /// Show what would change without changing it
         #[arg(long)]
         dry_run: bool,
-        /// Also download the speech models (290 MB) so you can talk to it
+        /// Also download the speech models (145 MB) so you can talk to it
         #[arg(long)]
         voice: bool,
         /// Leave your browser's flags alone; pages are then read from pictures, which is slower

@@ -92,7 +92,7 @@ stay until you delete those folders. Remove keys you pasted on the Model page fi
 - **To build:** Rust, the C compiler Omarchy comes with, and the crates in `Cargo.lock`.
   One of them, `sherpa-onnx-sys`, downloads a ready-made speech library, version 2.0.4,
   from [sherpa-onnx's releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4).
-  The copy in `vendor/` checks that its SHA-256 is the published one every time it unpacks
+  Its copy in `vendor/` checks that the SHA-256 is the published one every time it unpacks
   it, and stops the build otherwise. `cargo install` with `--no-default-features` leaves
   it, and voice, out.
 - **To run:** Hyprland, PipeWire with `pactl`, `wl-clipboard`, `libsecret`, `fontconfig`,
@@ -430,24 +430,26 @@ a request through the API, another Claude model answers instead.
 
 ## Speech models
 
-The Voice page, or `setup --voice`, downloads two
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) conversions, 290 MB
-together, and checks them against known checksums:
+The Voice page, or `setup --voice`, downloads two, 145 MB together, and checks them
+against known checksums. Both run on your computer:
 
 - NVIDIA's [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m)
-  (CC-BY-4.0) hears everything you say, in about a tenth of a second.
-- [Parakeet TDT 0.6B redux](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-redux-int4)
-  (CC-BY-4.0) is asked when the first one's words are nothing handsfree knows. It's
-  better at names. If that doesn't settle it, the model you chose gets both versions.
+  (CC-BY-4.0), in [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)'s conversion,
+  hears everything you say, in about a tenth of a second.
+- Telegram's [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Apache-2.0)
+  is asked when the first one's words are nothing handsfree knows. It's told the names of
+  your apps and of well-known sites, so it's better at those. If that doesn't settle it,
+  the model you chose gets both versions.
 
 [Silero](https://github.com/snakers4/silero-vad) (MIT) tells speech from silence.
-Both models stay in memory while you use voice and for ten minutes after, about
-650 MB together.
+Both models stay in memory while you use voice and for ten minutes after, when
+handsfree takes about 350 MB.
 
 ## License
 
 [MIT](LICENSE). The crates it's built from keep their own licenses, nearly all MIT,
-Apache-2.0 or similar; `wayland-protocols-hyprland` is LGPL-3.0. The one in `vendor/` is
-sherpa-onnx's, Apache-2.0, with a build step that checks its download. The speech models are
+Apache-2.0 or similar; `wayland-protocols-hyprland` is LGPL-3.0. The two in `vendor/`
+are Apache-2.0: sherpa-onnx's, with a build step that checks its download, and
+[TinyASR](https://github.com/dkaraush/tinyasr), unchanged. The speech models are
 downloaded separately and keep theirs, named above. Handsfree is an independent project,
 not affiliated with Omarchy or any of the providers above.

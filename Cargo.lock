@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "handsfree"
-version = "0.6.9"
+version = "0.7.0"
 dependencies = [
  "anthropic",
  "anyhow",
@@ -1772,6 +1772,7 @@ dependencies = [
  "sherpa-onnx",
  "smithay-client-toolkit 0.21.1",
  "tiny-skia",
+ "tinyasr",
  "tokio",
  "toml",
  "wayland-client",
@@ -4147,6 +4148,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

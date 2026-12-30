@@ -1,0 +1,21 @@
+# TinyASR from https://github.com/dkaraush/tinyasr at commit
+# c2e03f26442ab2e4b9e14c3919a85eede2f86d84. src/ and LICENSE are unchanged copies;
+# only this file is handsfree's. Its repository also holds every model, over a
+# gigabyte, and the version on crates.io is from before it was under Apache-2.0.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A small speech recognition library for quantized Zipformer models"
+repository = "https://github.com/dkaraush/tinyasr"
+publish = false
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+# Not this project's to tidy.
+[lints.rust]
+dead_code = "allow"
